@@ -19,6 +19,9 @@
 sim_desktop_ip_address = "172.16.0.9"
 franka_left_ip_address = "172.16.0.1"
 franka_right_ip_address = "172.16.0.3"
+ur_desktop_ip_address = "192.168.1.103"
+ur_right_ip_address = "192.168.1.102"
+ur_left_ip_address = "192.168.1.101"
 
 
 franka_right_real_zmq_addresses = {
@@ -32,5 +35,20 @@ franka_left_real_zmq_addresses = {
     "joint_state_sub":  f"tcp://{franka_left_ip_address}:5099",
     "joint_torque_sub": f"tcp://{franka_left_ip_address}:5087",
     "joint_pos_cmd_pub": f"tcp://{sim_desktop_ip_address}:4098",
+
+}
+
+
+ur_right_real_zmq_addresses = {
+    "joint_state_sub":  f"tcp://{ur_right_ip_address}:6003",
+    "joint_torque_sub": f"tcp://{ur_right_ip_address}:6004",
+    "joint_pos_cmd_pub": f"tcp://{ur_desktop_ip_address}:6002",
+
+}
+
+ur_left_real_zmq_addresses = {
+    "joint_state_sub":  f"tcp://{ur_left_ip_address}:6003",
+    "joint_torque_sub": f"tcp://{ur_left_ip_address}:6004",
+    "joint_pos_cmd_pub": f"tcp://{ur_desktop_ip_address}:6002",
 
 }

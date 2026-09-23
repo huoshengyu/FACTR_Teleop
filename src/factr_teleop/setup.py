@@ -1,3 +1,5 @@
+import os
+from glob import glob
 from setuptools import find_packages, setup
 
 package_name = 'factr_teleop'
@@ -10,6 +12,7 @@ setup(
         ('share/ament_index/resource_index/packages',
             ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
+        (os.path.join('share', package_name, 'launch'), glob(os.path.join('launch', '*launch.[pxy][yma]*')))
     ],
     install_requires=['setuptools'],
     zip_safe=True,
@@ -22,6 +25,8 @@ setup(
         'console_scripts': [
             'factr_teleop_franka = factr_teleop.factr_teleop_franka_zmq:main',
             'factr_teleop_grav_comp_demo = factr_teleop.factr_teleop_grav_comp_demo:main',
+            'factr_teleop_ur = factr_teleop.factr_teleop_ur_zmq:main',
+            'factr_teleop_sim = factr_teleop.factr_teleop_sim:main',
         ],
     },
 )

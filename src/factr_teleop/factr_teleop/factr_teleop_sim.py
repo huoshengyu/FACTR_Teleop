@@ -1,0 +1,87 @@
+# ---------------------------------------------------------------------------
+# Morpheus2 Fork of FACTR Teleop
+# Copyright (C) 2026 Brian Huo
+
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+# ---------------------------------------------------------------------------
+#! /usr/bin/env python3
+
+import time
+import numpy as np
+import asyncio
+from pathlib import Path
+
+import rclpy
+from factr_teleop.factr_teleop import FACTRTeleop
+
+import gello
+from gello.robots.sim_robot import MujocoRobotServer
+MENAGERIE_ROOT: Path = (
+    Path(gello) / "third_party" / "mujoco_menagerie"
+)
+
+class FACTRTeleopSim(FACTRTeleop):
+    """
+    A simulation class for FACTR teleoperation.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.server = None
+        self.gripper_external_torque = 0.0
+
+    def set_up_communication(self):
+        host = "127.0.0.1"
+        port = 6001
+        robot = "sim_ur"
+        print("Launching nodes with robot type %s" % (robot))
+        xml = MENAGERIE_ROOT / "universal_robots_ur5e" / "ur5e.xml"
+        gripper_xml = MENAGERIE_ROOT / "robotiq_2f85" / "2f85.xml"
+        self.server = MujocoRobotServer(
+            xml_path=xml, gripper_xml_path=gripper_xml, port=port, host=host, robot=robot
+        )
+        asyncio.run(self.server.serve())
+        
+    def get_leader_gripper_feedback(self):
+        return self.gripper_external_torque
+    
+    def gripper_feedback(self, leader_gripper_pos, leader_gripper_vel, gripper_feedback):
+        torque_gripper = -1.0*gripper_feedback / self.gripper_feedback_gain
+        return torque_gripper
+    
+    def get_leader_arm_external_joint_torque(self):
+        external_torque = [0.0] * self.config["arm_teleop"]["num_arm_joints"]
+        return external_torque
+
+    def update_communication(self, leader_arm_pos, leader_gripper_pos):
+        self.server.command_joint_state(np.concatenate([leader_arm_pos, leader_gripper_pos]))
+        
+
+def main(args=None):
+    rclpy.init(args=args)
+    factr_teleop_sim = FACTRTeleopSim()
+
+    try:
+        while rclpy.ok():
+            rclpy.spin(factr_teleop_sim)
+    except KeyboardInterrupt:
+        factr_teleop_sim.get_logger().info("Keyboard interrupt received. Shutting down...")
+        factr_teleop_sim.shut_down()
+    finally:
+        rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()
+
