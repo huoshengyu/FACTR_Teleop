@@ -27,6 +27,7 @@ from abc import ABC, abstractmethod
 from rclpy.node import Node
 from python_utils.utils import get_workspace_root
 from factr_teleop.dynamixel.driver import DynamixelDriver
+import factr_teleop
 
 
 def find_ttyusb(port_name):
@@ -66,8 +67,8 @@ class FACTRTeleop(Node, ABC):
     def __init__(self):
         super().__init__('factr_teleop')
 
-        config_file_name = self.declare_parameter('config_file', '').get_parameter_value().string_value
-        config_path = os.path.join(get_workspace_root(), f"src/factr_teleop/factr_teleop/configs/{config_file_name}")
+        config_file_name = self.declare_parameter('config_file', 'ur5e.yaml').get_parameter_value().string_value
+        config_path = os.path.join(os.path.dirname(factr_teleop.__file__), f"configs/{config_file_name}")
         with open(config_path, 'r') as config_file:
             self.config = yaml.safe_load(config_file)
         
@@ -174,13 +175,11 @@ class FACTRTeleop(Node, ABC):
         Creates a model of the leader arm given the its URDF for kinematic and dynamic
         computations used in gravity compensation and null-space regulation calculations.
         """
-        self.leader_urdf = os.path.join(
-            'src/factr_teleop/factr_teleop/urdf/', 
+        self.leader_urdf = os.path.join('urdf/', 
             self.config["arm_teleop"]["leader_urdf"]
         )
-        workspace_root = get_workspace_root()
-        urdf_model_path = os.path.join(workspace_root, self.leader_urdf)
-        urdf_model_dir = os.path.join(workspace_root, os.path.dirname(urdf_model_path))
+        urdf_model_path = os.path.join(os.path.dirname(factr_teleop.__file__), self.leader_urdf)
+        urdf_model_dir = os.path.join(os.path.dirname(factr_teleop.__file__), os.path.dirname(urdf_model_path))
         self.pin_model, _, _ = pin.buildModelsFromUrdf(filename=urdf_model_path, package_dirs=urdf_model_dir)
         self.pin_data = self.pin_model.createData()
 
@@ -401,6 +400,23 @@ class FACTRTeleop(Node, ABC):
         tau_ff = -1.0*self.torque_feedback_gain/self.torque_feedback_motor_scalar * external_torque
         tau_ff -= self.torque_feedback_damping*arm_joint_vel
         return tau_ff
+    
+    def collision_avoidance(self, arm_joint_pos, arm_joint_vel, collision_info):
+        """
+        Computes joint torque for the leader arm to avoid collisions based on the 
+        collision information from the follower arm.
+
+        This method implements a simple collision avoidance strategy that applies 
+        repulsive torques when the follower arm is in close proximity to obstacles. 
+        The specific implementation can be customized based on the collision detection 
+        and avoidance requirements of the application.
+        """
+        # Placeholder implementation; should be replaced with actual collision avoidance logic
+        tau_collision = np.zeros(self.num_arm_joints)
+        # Example: Apply a repulsive torque if a collision is detected
+        if collision_info['collision_detected']:
+            tau_collision += self.joint_limit_kp * (collision_info['repulsion_vector'] - arm_joint_pos)
+        return tau_collision
 
     def control_loop_callback(self):
         """
@@ -428,6 +444,11 @@ class FACTRTeleop(Node, ABC):
         if self.enable_torque_feedback:
             external_joint_torque = self.get_leader_arm_external_joint_torque()
             torque_arm += self.torque_feedback(external_joint_torque, leader_arm_vel)
+            
+        if self.enable_collision_avoidance:
+            collision_info = self.get_collision_info()
+            if collision_info is not None:
+                torque_arm += self.collision_avoidance(leader_arm_pos, leader_arm_vel, collision_info)
         
         if self.enable_gripper_feedback:
             gripper_feedback = self.get_leader_gripper_feedback()
@@ -465,6 +486,23 @@ class FACTRTeleop(Node, ABC):
         Returns:
             np.ndarray: A NumPy array of shape (num_arm_joints,) containing the external 
             joint torques. 
+
+        Raises:
+            NotImplementedError: If the method is not implemented in a subclass.
+        """
+        pass
+    
+    @abstractmethod
+    def get_collision_info(self):
+        """
+        This method should retrieve collision information from the follower arm. This is used 
+        to compute collision avoidance torques in the leader arm. This method is called at
+        every iteration of the control loop if self.enable_collision_avoidance is set to True.
+
+        Returns:
+            dict: A dictionary containing collision information. The specific structure of 
+            the dictionary can be defined based on the collision detection and avoidance 
+            requirements of the application.
 
         Raises:
             NotImplementedError: If the method is not implemented in a subclass.

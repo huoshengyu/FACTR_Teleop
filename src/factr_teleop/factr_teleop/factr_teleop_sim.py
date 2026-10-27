@@ -26,9 +26,10 @@ import rclpy
 from factr_teleop.factr_teleop import FACTRTeleop
 
 import gello
+from gello.dynamixel.driver import FakeDynamixelDriver
 from gello.robots.sim_robot import MujocoRobotServer
 MENAGERIE_ROOT: Path = (
-    Path(gello) / "third_party" / "mujoco_menagerie"
+    Path(gello.__file__) / "third_party" / "mujoco_menagerie"
 )
 
 class FACTRTeleopSim(FACTRTeleop):
@@ -40,6 +41,31 @@ class FACTRTeleopSim(FACTRTeleop):
         super().__init__()
         self.server = None
         self.gripper_external_torque = 0.0
+
+    def _prepare_dynamixel(self):
+        """
+        Instantiates driver for interfacing with Dynamixel servos.
+        """
+        self.servo_types = self.config["dynamixel"]["servo_types"]
+        self.num_motors = len(self.servo_types)
+        self.joint_signs = np.array(self.config["dynamixel"]["joint_signs"], dtype=float)
+        assert self.num_motors == len(self.joint_signs), \
+            "The number of motors and the number of joint signs must be the same"
+        self.dynamixel_port = "/dev/serial/by-id/" + self.config["dynamixel"]["dynamixel_port"]
+
+        joint_ids = np.arange(self.num_motors) + 1
+        try:
+            self.driver = FakeDynamixelDriver(
+                joint_ids, #self.servo_types, self.dynamixel_port
+            )
+        except FileNotFoundError:
+            self.get_logger().info(f"Port {self.dynamixel_port} not found. Please check the connection.")
+            return
+        self.driver.set_torque_mode(False)
+        # set operating mode to current mode
+        self.driver.set_operating_mode(0)
+        # enable torque
+        self.driver.set_torque_mode(True)
 
     def set_up_communication(self):
         host = "127.0.0.1"
