@@ -30,6 +30,7 @@ import numpy as np
 
 import rclpy
 from sensor_msgs.msg import JointState
+from std_msgs.msg import Float64MultiArray
 
 from factr_teleop.factr_teleop import FACTRTeleop
 
@@ -37,24 +38,29 @@ from factr_teleop.factr_teleop import FACTRTeleop
 class FACTRTeleopUR5eROS2(FACTRTeleop):
     def __init__(self):
         super().__init__()
+        self.get_logger().info("FACTR UR5e Teleoperation initialized successfully.")
+
+    def set_up_communication(self):
         # optional params from YAML under a `communication` section (defaults provided)
         comm_cfg = self.config.get("communication", {})
         self.follower_joint_state_topic = comm_cfg.get("follower_joint_state_topic", "/joint_states")
         self.follower_command_topic = comm_cfg.get("follower_command_topic", "/ur5e/joint_commands")
+        self.forward_pos_cmd_topic = comm_cfg.get("forward_pos_cmd_topic", "/forward_position_controller/commands")
         self.follower_gripper_state_topic = comm_cfg.get("follower_gripper_state_topic", None)
-        self.collision_info_topic = comm_cfg.get("collision_info_topic", None)
+        self.collision_info_topic = comm_cfg.get("collision_info_topic", "collision/torques")
         # list of follower joint names expected by the follower controller (optional)
         self.follower_joint_names = self.config.get("arm_teleop", {}).get("follower_joint_names", [])
         # gripper mapping/gain
         self.gripper_feedback_gain = self.config["controller"]["gripper_feedback"].get("gain", 1.0) \
             if "gripper_feedback" in self.config["controller"] else 1.0
+        coll_cfg = self.config["controller"].get("collision_avoidance", {})
+        self.collision_avoidance_gain = float(coll_cfg.get("gain", 1.0))
+        self.collision_avoidance_max_torque = float(coll_cfg.get("max_torque", 10.0))
 
         # storage for last messages
         self._follower_joint_state_msg = None
         self._follower_gripper_msg = None
         self._collision_info_msg = None
-
-    def set_up_communication(self):
         # Subscriber to follower joint_states
         self.follower_joint_state_sub = self.create_subscription(
             JointState,
@@ -67,6 +73,13 @@ class FACTRTeleopUR5eROS2(FACTRTeleop):
         self.follower_cmd_pub = self.create_publisher(
             JointState,
             self.follower_command_topic,
+            10,
+        )
+
+        # Publisher for ros2_control forward_position_controller
+        self.forward_pos_cmd_pub = self.create_publisher(
+            Float64MultiArray,
+            self.forward_pos_cmd_topic,
             10,
         )
 
@@ -88,16 +101,16 @@ class FACTRTeleopUR5eROS2(FACTRTeleop):
                 10,
             )
 
-        # If torque feedback is enabled, wait until joint_states arrives
-        if self.enable_torque_feedback:
+        # If torque feedback is enabled, wait until joint_states arrives (non-blocking in mock mode)
+        if self.enable_torque_feedback and not getattr(self, 'use_mock_hardware', False):
             t0 = time.time()
             while self._follower_joint_state_msg is None:
-                if time.time() - t0 > 5.0:
+                if time.time() - t0 > 3.0:
                     self.get_logger().warning(
                         f"Waiting for follower joint_states on {self.follower_joint_state_topic}..."
                     )
-                    t0 = time.time()
-                time.sleep(0.05)
+                    break
+                rclpy.spin_once(self, timeout_sec=0.05)
 
     def _follower_joint_state_callback(self, msg: JointState):
         # store the latest follower joint_states
@@ -159,16 +172,50 @@ class FACTRTeleopUR5eROS2(FACTRTeleop):
     
     def get_collision_info(self):
         """
-        Return a dictionary of collision information from the follower, if available.
-        This is a placeholder for actual collision detection logic, which may depend on the specific robot and sensors.
+        Return structured collision torques from the follower.
         """
         if self._collision_info_msg is not None:
-            # Example: return a dictionary with joint names and their corresponding collision status
-            collision_info = {
-                name: effort for name, effort in zip(self._collision_info_msg.name, self._collision_info_msg.effort)
-            }
-            return collision_info
+            msg = self._collision_info_msg
+            if msg.effort:
+                if self.follower_joint_names and msg.name:
+                    torque_dict = {n: e for n, e in zip(msg.name, msg.effort)}
+                    torques = np.array([torque_dict.get(n, 0.0) for n in self.follower_joint_names[:self.num_arm_joints]], dtype=float)
+                else:
+                    eff = list(msg.effort)
+                    padded = eff + [0.0] * max(0, self.num_arm_joints - len(eff))
+                    torques = np.array(padded[:self.num_arm_joints], dtype=float)
+                return {'torques': torques, 'available': True}
         return None
+
+    def collision_avoidance(self, arm_joint_pos, arm_joint_vel, collision_info):
+        """
+        Computes resistive joint torques for the leader arm based on collision proximity torques.
+        
+        Scales collision torques such that the leader-follower controller provides resistance
+        against movement toward collision, but does NOT constantly push the controller
+        position away from obstacles when at rest.
+        """
+        if not collision_info or not collision_info.get('available', False):
+            return np.zeros(self.num_arm_joints)
+
+        collision_torques = collision_info.get('torques', np.zeros(self.num_arm_joints))
+        tau_collision = np.zeros(self.num_arm_joints)
+
+        for i in range(min(len(collision_torques), self.num_arm_joints)):
+            tau_c = collision_torques[i]
+            if abs(tau_c) > 1e-4:
+                # Proximity torque tau_c points in the repulsive direction (away from collision)
+                tau_dir = np.sign(tau_c)
+                # Joint velocity component toward collision (opposing tau_c)
+                vel_toward_collision = max(0.0, -arm_joint_vel[i] * tau_dir)
+                
+                # Resistive force feedback: proportional to velocity towards collision and proximity torque magnitude
+                # When velocity is 0 (at rest), resistive torque is 0 (no pushback when stationary).
+                # When velocity is away from collision, resistive torque is 0 (free to pull away).
+                resistive_torque = self.collision_avoidance_gain * vel_toward_collision * tau_c
+                tau_collision[i] = np.clip(resistive_torque, -self.collision_avoidance_max_torque, self.collision_avoidance_max_torque)
+
+        return tau_collision
 
     def update_communication(self, leader_arm_pos, leader_gripper_pos):
         """
@@ -191,6 +238,11 @@ class FACTRTeleopUR5eROS2(FACTRTeleop):
         # Publish arm command
         self.follower_cmd_pub.publish(msg)
 
+        # Publish command for ros2_control forward_position_controller
+        cmd_msg = Float64MultiArray()
+        cmd_msg.data = list(map(float, leader_arm_pos))
+        self.forward_pos_cmd_pub.publish(cmd_msg)
+
         # publish gripper as a separate JointState (single-element) if follower expects it on same topic:
         if self.config.get("communication", {}).get("publish_gripper_on_command_topic", False):
             gmsg = JointState()
@@ -203,13 +255,13 @@ def main(args=None):
     rclpy.init(args=args)
     node = FACTRTeleopUR5eROS2()
     try:
-        while rclpy.ok():
-            rclpy.spin(node)
-    except KeyboardInterrupt:
-        node.get_logger().info("Keyboard interrupt received. Shutting down...")
-        node.shut_down()
+        rclpy.spin(node)
+    except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):
+        node.get_logger().info("Shutdown signal received. Shutting down...")
     finally:
-        rclpy.shutdown()
+        node.shut_down()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == "__main__":

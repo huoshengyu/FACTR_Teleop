@@ -68,6 +68,7 @@ class FACTRTeleop(Node, ABC):
         super().__init__('factr_teleop')
 
         config_file_name = self.declare_parameter('config_file', 'ur5e.yaml').get_parameter_value().string_value
+        self.use_mock_hardware = self.declare_parameter('use_mock_hardware', False).get_parameter_value().bool_value
         config_path = os.path.join(os.path.dirname(factr_teleop.__file__), f"configs/{config_file_name}")
         with open(config_path, 'r') as config_file:
             self.config = yaml.safe_load(config_file)
@@ -118,6 +119,9 @@ class FACTRTeleop(Node, ABC):
         self.torque_feedback_damping = self.config["controller"]["torque_feedback"]["damping"]
         # gripper feedback
         self.enable_gripper_feedback = self.config["controller"]["gripper_feedback"]["enable"]
+        # collision avoidance
+        coll_cfg = self.config["controller"].get("collision_avoidance", {})
+        self.enable_collision_avoidance = coll_cfg.get("enable", False)
         
         # needs to be implemented to establish communication between the leader and the follower
         self.set_up_communication()
@@ -139,6 +143,17 @@ class FACTRTeleop(Node, ABC):
         self.joint_signs = np.array(self.config["dynamixel"]["joint_signs"], dtype=float)
         assert self.num_motors == len(self.joint_signs), \
             "The number of motors and the number of joint signs must be the same"
+
+        if getattr(self, 'use_mock_hardware', False):
+            from gello.dynamixel.driver import FakeDynamixelDriver
+            joint_ids = list(range(1, self.num_motors + 1))
+            self.driver = FakeDynamixelDriver(joint_ids)
+            self.driver.set_torque_mode(False)
+            self.driver.set_operating_mode(0)
+            self.driver.set_torque_mode(True)
+            self.get_logger().info("FACTR initialized with FakeDynamixelDriver (mock hardware mode)")
+            return
+
         self.dynamixel_port = "/dev/serial/by-id/" + self.config["dynamixel"]["dynamixel_port"]
 
         # checks of the latency timer on ttyUSB of the corresponding port is 1
@@ -180,7 +195,7 @@ class FACTRTeleop(Node, ABC):
         )
         urdf_model_path = os.path.join(os.path.dirname(factr_teleop.__file__), self.leader_urdf)
         urdf_model_dir = os.path.join(os.path.dirname(factr_teleop.__file__), os.path.dirname(urdf_model_path))
-        self.pin_model, _, _ = pin.buildModelsFromUrdf(filename=urdf_model_path, package_dirs=urdf_model_dir)
+        self.pin_model = pin.buildModelFromUrdf(urdf_model_path)
         self.pin_data = self.pin_model.createData()
 
     def _get_dynamixel_offsets(self, verbose=True):
@@ -192,6 +207,11 @@ class FACTRTeleop(Node, ABC):
         configuration roughly corresponding to the follower's calibration position 
         described in self.calibration_joint_pos (within ±90 degrees per joint).
         """
+        if getattr(self, 'use_mock_hardware', False):
+            self.joint_offsets = np.zeros(self.num_motors)
+            self.get_logger().info("FACTR TELEOP: Mock mode joint offsets initialized to zeros.")
+            return
+
         # warm up
         for _ in range(10):
             self.driver.get_positions_and_velocities()
@@ -235,6 +255,10 @@ class FACTRTeleop(Node, ABC):
         Waits until the leader arm is manually moved to roughly the same configuration as the 
         follower arm before the follower arm starts mirroring the leader arm. 
         """
+        if getattr(self, 'use_mock_hardware', False):
+            self.get_logger().info(f"FACTR TELEOP {self.name}: Running in mock mode, bypassing manual start position match.")
+            return
+
         curr_pos, _, _, _ = self.get_leader_joint_states()
         while (np.linalg.norm(curr_pos - self.initial_match_joint_pos[0:self.num_arm_joints]) > 0.6):
             current_joint_error = np.linalg.norm(
