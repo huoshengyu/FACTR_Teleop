@@ -43,9 +43,9 @@ class FACTRTeleopUR5eROS2(FACTRTeleop):
     def set_up_communication(self):
         # optional params from YAML under a `communication` section (defaults provided)
         comm_cfg = self.config.get("communication", {})
-        self.follower_joint_state_topic = comm_cfg.get("follower_joint_state_topic", "/joint_states")
-        self.follower_command_topic = comm_cfg.get("follower_command_topic", "/ur5e/joint_commands")
-        self.forward_pos_cmd_topic = comm_cfg.get("forward_pos_cmd_topic", "/forward_position_controller/commands")
+        self.follower_joint_state_topic = comm_cfg.get("follower_joint_state_topic", "joint_states")
+        self.follower_command_topic = comm_cfg.get("follower_command_topic", "joint_commands")
+        self.forward_pos_cmd_topic = comm_cfg.get("forward_pos_cmd_topic", "forward_position_controller/commands")
         self.follower_gripper_state_topic = comm_cfg.get("follower_gripper_state_topic", None)
         self.collision_info_topic = comm_cfg.get("collision_info_topic", "collision/torques")
         # list of follower joint names expected by the follower controller (optional)
@@ -122,6 +122,22 @@ class FACTRTeleopUR5eROS2(FACTRTeleop):
     def _collision_info_callback(self, msg: JointState):
         self._collision_info_msg = msg
 
+    def _extract_arm_efforts(self, msg: JointState) -> np.ndarray:
+        """Map or slice JointState.effort values to (num_arm_joints,) ordered for the leader."""
+        efforts = list(msg.effort) if msg.effort else []
+        if not efforts:
+            return np.zeros(self.num_arm_joints, dtype=float)
+        if self.follower_joint_names and msg.name:
+            torque_dict = {n: e for n, e in zip(msg.name, efforts)}
+            return np.array(
+                [torque_dict.get(n, 0.0) for n in self.follower_joint_names[: self.num_arm_joints]],
+                dtype=float,
+            )
+        if len(efforts) >= self.num_arm_joints:
+            return np.array(efforts[: self.num_arm_joints], dtype=float)
+        padded = efforts + [0.0] * (self.num_arm_joints - len(efforts))
+        return np.array(padded, dtype=float)
+
     def get_leader_arm_external_joint_torque(self):
         """
         Return a numpy array (num_arm_joints,) of the follower's joint efforts (torques).
@@ -129,17 +145,7 @@ class FACTRTeleopUR5eROS2(FACTRTeleop):
         """
         if self._follower_joint_state_msg is None:
             return np.zeros(self.num_arm_joints)
-
-        efforts = list(self._follower_joint_state_msg.effort) if self._follower_joint_state_msg.effort else []
-        # Map or slice efforts to expected number of arm joints
-        if len(efforts) >= self.num_arm_joints:
-            ext_torque = np.array(efforts[: self.num_arm_joints], dtype=float)
-        else:
-            # pad with zeros if fewer entries
-            padded = efforts + [0.0] * (self.num_arm_joints - len(efforts))
-            ext_torque = np.array(padded, dtype=float)
-        # Re-publish follower efforts for logging/collection as JointState if needed
-        return ext_torque
+        return self._extract_arm_efforts(self._follower_joint_state_msg)
 
     def get_leader_gripper_feedback(self):
         """
@@ -174,17 +180,8 @@ class FACTRTeleopUR5eROS2(FACTRTeleop):
         """
         Return structured collision torques from the follower.
         """
-        if self._collision_info_msg is not None:
-            msg = self._collision_info_msg
-            if msg.effort:
-                if self.follower_joint_names and msg.name:
-                    torque_dict = {n: e for n, e in zip(msg.name, msg.effort)}
-                    torques = np.array([torque_dict.get(n, 0.0) for n in self.follower_joint_names[:self.num_arm_joints]], dtype=float)
-                else:
-                    eff = list(msg.effort)
-                    padded = eff + [0.0] * max(0, self.num_arm_joints - len(eff))
-                    torques = np.array(padded[:self.num_arm_joints], dtype=float)
-                return {'torques': torques, 'available': True}
+        if self._collision_info_msg is not None and self._collision_info_msg.effort:
+            return {'torques': self._extract_arm_efforts(self._collision_info_msg), 'available': True}
         return None
 
     def collision_avoidance(self, arm_joint_pos, arm_joint_vel, collision_info):

@@ -64,8 +64,9 @@ controller:
     max_torque: 5.0
 
 communication:
-  follower_joint_state_topic: "/joint_states"
-  follower_command_topic: "/ur5e/joint_commands"
+  follower_joint_state_topic: "joint_states"
+  follower_command_topic: "joint_commands"
+  forward_pos_cmd_topic: "forward_position_controller/commands"
   collision_info_topic: "collision/torques"
 
 
