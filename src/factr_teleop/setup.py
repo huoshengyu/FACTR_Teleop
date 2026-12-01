@@ -28,6 +28,7 @@ setup(
             'factr_teleop_ur_ros = factr_teleop.factr_teleop_ur_ros:main',
             'factr_teleop_ur_zmq = factr_teleop.factr_teleop_ur_zmq:main',
             'factr_teleop_sim = factr_teleop.factr_teleop_sim:main',
+            'factr_sim_leader = factr_teleop.factr_sim_leader:main',
         ],
     },
 )

@@ -46,6 +46,8 @@ class FACTRTeleopUR5eROS2(FACTRTeleop):
         self.follower_joint_state_topic = comm_cfg.get("follower_joint_state_topic", "joint_states")
         self.follower_command_topic = comm_cfg.get("follower_command_topic", "joint_commands")
         self.forward_pos_cmd_topic = comm_cfg.get("forward_pos_cmd_topic", "forward_position_controller/commands")
+        self.leader_joint_state_topic = comm_cfg.get("leader_joint_state_topic", "leader/joint_states")
+        self.leader_torque_topic = comm_cfg.get("leader_torque_topic", "leader/feedback_torques")
         self.follower_gripper_state_topic = comm_cfg.get("follower_gripper_state_topic", None)
         self.collision_info_topic = comm_cfg.get("collision_info_topic", "collision/torques")
         # list of follower joint names expected by the follower controller (optional)
@@ -61,6 +63,7 @@ class FACTRTeleopUR5eROS2(FACTRTeleop):
         self._follower_joint_state_msg = None
         self._follower_gripper_msg = None
         self._collision_info_msg = None
+        self._last_sim_leader_stamp = None
         # Subscriber to follower joint_states
         self.follower_joint_state_sub = self.create_subscription(
             JointState,
@@ -82,6 +85,26 @@ class FACTRTeleopUR5eROS2(FACTRTeleop):
             self.forward_pos_cmd_topic,
             10,
         )
+
+        # Publisher for computed leader feedback torques (useful in simulation/logging)
+        self.leader_torque_pub = self.create_publisher(
+            JointState,
+            self.leader_torque_topic,
+            10,
+        )
+
+        # In mock hardware mode, allow external JointState messages to drive the simulated leader
+        if getattr(self, "use_mock_hardware", False):
+            self.sim_leader_sub = self.create_subscription(
+                JointState,
+                self.leader_joint_state_topic,
+                self._sim_leader_joint_state_callback,
+                10,
+            )
+            self.get_logger().info(
+                f"Simulated FACTR leader listening on '{self.leader_joint_state_topic}' "
+                f"(torques published on '{self.leader_torque_topic}')"
+            )
 
         # Optional gripper subscriber
         if self.follower_gripper_state_topic:
@@ -122,9 +145,92 @@ class FACTRTeleopUR5eROS2(FACTRTeleop):
     def _collision_info_callback(self, msg: JointState):
         self._collision_info_msg = msg
 
+    def _map_joint_values(self, names, values, default_values):
+        """Map JointState array values by follower_joint_names (supporting suffix match) or position order."""
+        if not values:
+            return np.array(default_values, dtype=float)
+        if self.follower_joint_names and names:
+            name_to_val = {n: float(v) for n, v in zip(names, values)}
+            mapped = []
+            matched_any = False
+            for jname in self.follower_joint_names[: self.num_arm_joints]:
+                if jname in name_to_val:
+                    mapped.append(name_to_val[jname])
+                    matched_any = True
+                else:
+                    suffix_match = next((v for k, v in name_to_val.items() if k.endswith(jname)), None)
+                    if suffix_match is not None:
+                        mapped.append(suffix_match)
+                        matched_any = True
+                    else:
+                        mapped.append(default_values[len(mapped)])
+            if matched_any:
+                return np.array(mapped, dtype=float)
+        out = np.array(default_values, dtype=float)
+        count = min(len(values), self.num_arm_joints)
+        out[:count] = [float(v) for v in values[:count]]
+        return out
+
+    def _sim_leader_joint_state_callback(self, msg: JointState):
+        """Update FakeDynamixelDriver joint positions & velocities from an incoming JointState."""
+        if not getattr(self, "use_mock_hardware", False) or not hasattr(self, "driver"):
+            return
+
+        curr_arm_pos, curr_arm_vel, curr_grip_pos, curr_grip_vel = self.get_leader_joint_states()
+        target_arm_pos = self._map_joint_values(msg.name, msg.position, curr_arm_pos)
+
+        # Resolve gripper target position from named gripper joint or trailing element
+        target_grip_pos = curr_grip_pos
+        if msg.position:
+            if msg.name:
+                for gname in ("gripper", "left_finger", "finger_joint"):
+                    match_idx = next((i for i, n in enumerate(msg.name) if n == gname or n.endswith(gname)), None)
+                    if match_idx is not None and match_idx < len(msg.position):
+                        target_grip_pos = float(msg.position[match_idx])
+                        break
+                else:
+                    if len(msg.position) > self.num_arm_joints:
+                        target_grip_pos = float(msg.position[self.num_arm_joints])
+            elif len(msg.position) > self.num_arm_joints:
+                target_grip_pos = float(msg.position[self.num_arm_joints])
+
+        now_sec = self.get_clock().now().nanoseconds * 1e-9
+        if msg.velocity:
+            target_arm_vel = self._map_joint_values(msg.name, msg.velocity, curr_arm_vel)
+            target_grip_vel = float(msg.velocity[self.num_arm_joints]) if len(msg.velocity) > self.num_arm_joints else 0.0
+        elif self._last_sim_leader_stamp is not None and (now_sec - self._last_sim_leader_stamp) > 1e-4:
+            dt = now_sec - self._last_sim_leader_stamp
+            target_arm_vel = (target_arm_pos - curr_arm_pos) / dt
+            target_grip_vel = (target_grip_pos - curr_grip_pos) / dt
+        else:
+            target_arm_vel = np.zeros(self.num_arm_joints, dtype=float)
+            target_grip_vel = 0.0
+        self._last_sim_leader_stamp = now_sec
+
+        # Invert get_leader_joint_states(): leader = (raw - offsets) * signs => raw = leader * signs + offsets
+        desired_full_pos = np.append(target_arm_pos, target_grip_pos)
+        desired_full_vel = np.append(target_arm_vel, target_grip_vel)
+        raw_pos = desired_full_pos * self.joint_signs + self.joint_offsets
+        raw_vel = desired_full_vel * self.joint_signs
+
+        self.driver.set_joints(raw_pos)
+        self.driver._velocities = raw_vel
+
+    def set_leader_joint_torque(self, arm_torque, gripper_torque):
+        super().set_leader_joint_torque(arm_torque, gripper_torque)
+        if hasattr(self, "leader_torque_pub") and rclpy.ok():
+            tmsg = JointState()
+            tmsg.header.stamp = self.get_clock().now().to_msg()
+            if self.follower_joint_names and len(self.follower_joint_names) >= self.num_arm_joints:
+                tmsg.name = list(self.follower_joint_names[: self.num_arm_joints]) + ["gripper"]
+            else:
+                tmsg.name = [f"joint_{i+1}" for i in range(self.num_arm_joints)] + ["gripper"]
+            tmsg.effort = [float(v) for v in arm_torque] + [float(gripper_torque)]
+            self.leader_torque_pub.publish(tmsg)
+
     def _extract_arm_efforts(self, msg: JointState) -> np.ndarray:
         """Map or slice JointState.effort values to (num_arm_joints,) ordered for the leader."""
-        efforts = list(msg.effort) if msg.effort else []
+        efforts = [float(v) if np.isfinite(v) else 0.0 for v in msg.effort] if msg.effort else []
         if not efforts:
             return np.zeros(self.num_arm_joints, dtype=float)
         if self.follower_joint_names and msg.name:
@@ -163,7 +269,8 @@ class FACTRTeleopUR5eROS2(FACTRTeleop):
         # fallback: try using follower joint_states last element
         if self._follower_joint_state_msg is not None and self._follower_joint_state_msg.position:
             if len(self._follower_joint_state_msg.position) > self.num_arm_joints:
-                return float(self._follower_joint_state_msg.position[self.num_arm_joints])
+                val = float(self._follower_joint_state_msg.position[self.num_arm_joints])
+                return val if np.isfinite(val) else 0.0
         return 0.0
 
     def gripper_feedback(self, leader_gripper_pos, leader_gripper_vel, gripper_feedback):
