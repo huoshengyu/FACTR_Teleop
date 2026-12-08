@@ -2,15 +2,17 @@ name: right
 
 dynamixel:
   # USB port name given by the command: ls /dev/serial/by-id/
+  # TODO: verify on physical UR5e leader
   dynamixel_port: "usb-FTDI_USB__-__Serial_Converter_FT951EJA-if00-port0"
   # Servo types
   servo_types: [
-    "XC330_T288_T", "XM430_W210_T", "XC330_T288_T", "XM430_W210_T", 
+    "XL430_W250_T", "XM430_W350_T", "XL430_W250_T", "XC330_T288_T", 
     "XC330_T288_T", "XC330_T288_T", "XC330_T288_T",
   ]
   # Servo joint directions to match that of the leader arm
+  # TODO: verify on physical UR5e leader
   joint_signs: [1, 1, 1, -1, 1, -1, 1]
-  
+
 arm_teleop:
   # URDF used for creating leader arm dynamics model to compute gravity compensation
   leader_urdf: "factr_teleop_ur5e.urdf"
@@ -19,15 +21,17 @@ arm_teleop:
     "shoulder_pan_joint", "shoulder_lift_joint", "elbow_joint",
     "wrist_1_joint", "wrist_2_joint", "wrist_3_joint"
   ]
-  arm_joint_limits_max: [2.8973, 1.7628, 2.8973, -0.8698, 2.8973, 3.7525]
-  arm_joint_limits_min: [-2.8973, -1.7628, -2.8973, -3.0718, -2.8973, -0.0175]
+  arm_joint_limits_max: [6.283185, 6.283185, 3.141593, 6.283185, 6.283185, 6.283185]
+  arm_joint_limits_min: [-6.283185, -6.283185, -3.141593, -6.283185, -6.283185, -6.283185]
   arm_joint_limits_safety_margin: 0.1
   initialization:
     # The expected leader arm joint position before launching the script
-    calibration_joint_pos: [3.14, -0.7854, 0.7854, -0.7854, -0.7854, 0]
+    # TODO: verify on physical UR5e leader (must align with leader_urdf frame)
+    calibration_joint_pos: [0.0, -1.5708, 0.0, -1.5708, 0.0, 0.0]
     # The leader arm must be brought to this joint position before the follower starts mirroring the leader
-    initial_match_joint_pos: [3.14, -0.7854, 0.7854, -0.7854, -0.7854, 0]
-  
+    # TODO: verify on physical UR5e leader
+    initial_match_joint_pos: [0.0, -1.5708, 0.0, -1.5708, 0.0, 0.0]
+
 gripper_teleop:
   # The maximum range (in rad) of the leader gripper trigger
   actuation_range: 0.8
@@ -35,7 +39,11 @@ gripper_teleop:
 controller:
   frequency: 500
   torque_feedback:
-    enable: True
+    # TODO: Verify source ('joint_states_tare' vs 'ft_sensor') and tune gain/motor_scalar on real UR5e before enabling
+    enable: False
+    source: "ft_sensor"  # 'joint_states', 'joint_states_tare', or 'ft_sensor'
+    tare_samples: 20
+    ft_wrench_ema_beta: 0.85
     gain: 3.0
     damping: 0.0
     motor_scalar: 94.5652173913
@@ -43,9 +51,9 @@ controller:
     enable: True
     gain: 0.85
   null_space_regulation:
-    null_space_joint_target: [0.0, -0.7854, 0.0, -2.356, 0.0, 1.57, 0.0]
-    kp: 0.1
-    kd: 0.01
+    null_space_joint_target: [0.0, -1.5708, 0.0, -1.5708, 0.0, 0.0]
+    kp: 0.0
+    kd: 0.0
   static_friction_comp:
     enable_speed: 0.9
     gain: 0.6
@@ -58,8 +66,13 @@ controller:
     kd: 0.04315069084
 
   gripper_feedback:
-    enable: True
+    # TODO: Tune position-error gains or enable effort state interface in robotiq/onrobot_controllers.yaml before enabling
+    enable: False
+    mode: "position_error"
     gain: 0.28328611898
+    kp: 1.0
+    kd: 0.05
+    deadband: 0.02
     ema_beta: 0.95
 
   collision_avoidance:
@@ -71,7 +84,17 @@ communication:
   follower_joint_state_topic: "joint_states"
   follower_command_topic: "joint_commands"
   forward_pos_cmd_topic: "forward_position_controller/commands"
+  follower_gripper_command_topic: "gripper_command"
+  publish_gripper_command: True
+  gripper_command_rate_hz: 20.0
+  gripper_command_deadband: 0.02
+  gripper_invert: False
+  follower_gripper_joint_names: ["robotiq_85_left_knuckle_joint", "finger_width"]
+  follower_gripper_ranges:
+    robotiq_85_left_knuckle_joint: [0.0, 0.786]
+    finger_width: [0.11, 0.0]
   collision_info_topic: "collision/torques"
-
-
-
+  ft_sensor_topic: "ft_data"
+  require_follower_match: True
+  follower_match_tolerance: 0.5236  # pi/6 radians
+  startup_ramp_duration_s: 1.0
