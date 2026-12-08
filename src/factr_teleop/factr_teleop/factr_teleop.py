@@ -519,22 +519,14 @@ class FACTRTeleop(Node, ABC):
         """
         pass
     
-    @abstractmethod
     def get_collision_info(self):
         """
-        This method should retrieve collision information from the follower arm. This is used 
-        to compute collision avoidance torques in the leader arm. This method is called at
-        every iteration of the control loop if self.enable_collision_avoidance is set to True.
+        Retrieve collision information from the follower arm for leader collision avoidance.
 
-        Returns:
-            dict: A dictionary containing collision information. The specific structure of 
-            the dictionary can be defined based on the collision detection and avoidance 
-            requirements of the application.
-
-        Raises:
-            NotImplementedError: If the method is not implemented in a subclass.
+        Subclasses that support collision avoidance should override this method and return
+        a dictionary of collision info (or ``None`` when no collision data is available).
         """
-        pass
+        return None
 
 
     @abstractmethod

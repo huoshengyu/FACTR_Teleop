@@ -17,9 +17,9 @@
 # ---------------------------------------------------------------------------
 #! /usr/bin/env python3
 
+import threading
 import time
 import numpy as np
-import asyncio
 from pathlib import Path
 
 import rclpy
@@ -29,7 +29,7 @@ import gello
 from gello.dynamixel.driver import FakeDynamixelDriver
 from gello.robots.sim_robot import MujocoRobotServer
 MENAGERIE_ROOT: Path = (
-    Path(gello.__file__) / "third_party" / "mujoco_menagerie"
+    Path(gello.__file__).resolve().parent.parent / "third_party" / "mujoco_menagerie"
 )
 
 class FACTRTeleopSim(FACTRTeleop):
@@ -61,11 +61,11 @@ class FACTRTeleopSim(FACTRTeleop):
         except FileNotFoundError:
             self.get_logger().info(f"Port {self.dynamixel_port} not found. Please check the connection.")
             return
-        self.driver.set_torque_mode(False)
+        self.driver.set_torque_mode(np.zeros(self.num_motors, dtype=bool))
         # set operating mode to current mode
         self.driver.set_operating_mode(0)
         # enable torque
-        self.driver.set_torque_mode(True)
+        self.driver.set_torque_mode(np.ones(self.num_motors, dtype=bool))
 
     def set_up_communication(self):
         host = "127.0.0.1"
@@ -77,7 +77,8 @@ class FACTRTeleopSim(FACTRTeleop):
         self.server = MujocoRobotServer(
             xml_path=xml, gripper_xml_path=gripper_xml, port=port, host=host, robot=robot
         )
-        asyncio.run(self.server.serve())
+        self._server_thread = threading.Thread(target=self.server.serve, daemon=True)
+        self._server_thread.start()
         
     def get_leader_gripper_feedback(self):
         return self.gripper_external_torque
@@ -91,7 +92,9 @@ class FACTRTeleopSim(FACTRTeleop):
         return external_torque
 
     def update_communication(self, leader_arm_pos, leader_gripper_pos):
-        self.server.command_joint_state(np.concatenate([leader_arm_pos, leader_gripper_pos]))
+        self.server.command_joint_state(
+            np.concatenate([leader_arm_pos, np.atleast_1d(leader_gripper_pos)])
+        )
         
 
 def main(args=None):
