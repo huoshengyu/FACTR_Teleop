@@ -59,6 +59,7 @@ class FACTRTeleopSim(FACTRTeleop):
                 joint_ids, #self.servo_types, self.dynamixel_port
             )
         except FileNotFoundError:
+            self.driver = None
             self.get_logger().info(f"Port {self.dynamixel_port} not found. Please check the connection.")
             return
         self.driver.set_torque_mode(np.zeros(self.num_motors, dtype=bool))
@@ -102,13 +103,14 @@ def main(args=None):
     factr_teleop_sim = FACTRTeleopSim()
 
     try:
-        while rclpy.ok():
-            rclpy.spin(factr_teleop_sim)
+        rclpy.spin(factr_teleop_sim)
     except KeyboardInterrupt:
         factr_teleop_sim.get_logger().info("Keyboard interrupt received. Shutting down...")
         factr_teleop_sim.shut_down()
     finally:
-        rclpy.shutdown()
+        factr_teleop_sim.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == '__main__':

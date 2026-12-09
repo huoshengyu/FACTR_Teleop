@@ -309,7 +309,10 @@ class FACTRTeleop(Node, ABC):
         that the control loop frequency is at least 200 Hz. Otherwise, the PD controller tuning 
         is unstable for low control frequencies.
         """
-        interpolation_step_size = np.ones(7)*self.config["controller"]["interpolation_step_size"]
+        interpolation_step_size = (
+            np.ones(self.num_arm_joints)
+            * self.config["controller"]["joint_position_control"]["interpolation_step_size"]
+        )
         kp = self.config["controller"]["joint_position_control"]["kp"]
         kd = self.config["controller"]["joint_position_control"]["kd"]
 

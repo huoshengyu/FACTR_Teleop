@@ -488,3 +488,18 @@ def test_ur5e_gripper_feedback_deadband():
     finally:
         node.shut_down()
         node.destroy_node()
+
+
+def test_vx300s_config_and_set_leader_joint_pos():
+    node = _create_mock_factr('vx300s.yaml')
+    try:
+        assert len(node.null_space_joint_target) == node.num_arm_joints == 6
+        assert node.enable_torque_feedback
+        assert node.torque_feedback_source == 'joint_states'
+        assert node.enable_gripper_feedback
+        assert node.gripper_feedback_mode == 'position_error'
+        assert 'left_finger' in node.follower_gripper_joint_names
+        node.set_leader_joint_pos(np.zeros(node.num_arm_joints), 0.0)
+    finally:
+        node.shut_down()
+        node.destroy_node()

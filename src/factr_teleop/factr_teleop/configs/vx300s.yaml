@@ -30,6 +30,7 @@ controller:
   frequency: 500
   torque_feedback:
     enable: True
+    source: "joint_states"
     gain: 2.0
     damping: 0.0
     motor_scalar: 94.5652173913
@@ -37,7 +38,7 @@ controller:
     enable: True
     gain: 0.85
   null_space_regulation:
-    null_space_joint_target: [0.0, -0.7854, 0.0, -1.57, 0.0, 1.57, 0.0]
+    null_space_joint_target: [0.0, -0.7854, 0.0, -1.57, 0.0, 1.57]
     kp: 0.1
     kd: 0.01
   static_friction_comp:
@@ -53,7 +54,11 @@ controller:
 
   gripper_feedback:
     enable: True
+    mode: "position_error"
     gain: 0.28328611898
+    kp: 1.0
+    kd: 0.05
+    deadband: 0.02
     ema_beta: 0.95
 
   collision_avoidance:
@@ -65,4 +70,12 @@ communication:
   follower_joint_state_topic: "joint_states"
   follower_command_topic: "joint_commands"
   forward_pos_cmd_topic: "forward_position_controller/commands"
+  follower_gripper_command_topic: "gripper_command"
+  publish_gripper_command: True
+  gripper_command_rate_hz: 20.0
+  gripper_command_deadband: 0.02
+  gripper_invert: False
+  follower_gripper_joint_names: ["left_finger"]
+  follower_gripper_ranges:
+    left_finger: [0.037, 0.015]
   collision_info_topic: "collision/torques"
