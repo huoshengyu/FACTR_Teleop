@@ -667,6 +667,7 @@ def main(args=None):
         node.get_logger().info("Shutdown signal received. Shutting down...")
     finally:
         node.shut_down()
+        node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()
 

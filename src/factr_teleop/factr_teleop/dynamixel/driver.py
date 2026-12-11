@@ -341,17 +341,17 @@ def main():
     port = "/dev/serial/by-id/usb-FTDI_USB__-__Serial_Converter_FT8ISV6J-if00-port0"
 
     try:
-        driver = DynamixelDriver(ids, port=port, baudrate=4000000)
+        driver = DynamixelDriver(ids, ["XM430"] * len(ids), port=port, baudrate=4000000)
     except FileNotFoundError:
         print(f"Port {port} not found. Please check the connection.")
         return
-    
+
     driver.set_operating_mode(0)
     driver.set_torque_mode(True)
 
     try:
         while True:
-            positions = driver.get_positions()
+            positions, _ = driver.get_positions_and_velocities()
             print(f"Current joint positions for IDs {ids}: {positions}")
 
             current_values = [0, 0, 0, 0, 0, 0, 0.0]
