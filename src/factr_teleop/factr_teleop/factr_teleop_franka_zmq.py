@@ -74,8 +74,11 @@ class FACTRTeleopFrankaZMQ(FACTRTeleop):
         if self.enable_torque_feedback:
             # ZMQ subscriber used to get the extenral joint torque from the Franka follower arm
             self.franka_torque_sub = ZMQSubscriber(zmq_addresses["joint_torque_sub"])
-            while self.franka_torque_sub.message is None:
-                self.get_logger().info(f"Has not received Franka {self.name}'s external joint torques")
+            while rclpy.ok() and self.franka_torque_sub.message is None:
+                self.get_logger().info(
+                    f"Has not received Franka {self.name}'s external joint torques",
+                    throttle_duration_sec=2.0,
+                )
                 time.sleep(0.1)
             # ROS publisher for re-publishing Franka's external joint torque
             self.obs_franka_torque_pub = self.create_publisher(JointState, f'/franka/{self.name}/obs_franka_torque', 10)
@@ -126,13 +129,14 @@ def main(args=None):
     factr_teleop_franka_zmq = FACTRTeleopFrankaZMQ()
 
     try:
-        while rclpy.ok():
-            rclpy.spin(factr_teleop_franka_zmq)
-    except KeyboardInterrupt:
-        factr_teleop_franka_zmq.get_logger().info("Keyboard interrupt received. Shutting down...")
-        factr_teleop_franka_zmq.shut_down()
+        rclpy.spin(factr_teleop_franka_zmq)
+    except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):
+        factr_teleop_franka_zmq.get_logger().info("Shutdown signal received. Shutting down...")
     finally:
-        rclpy.shutdown()
+        factr_teleop_franka_zmq.shut_down()
+        factr_teleop_franka_zmq.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == '__main__':

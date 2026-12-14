@@ -74,8 +74,11 @@ class FACTRTeleopURZMQ(FACTRTeleop):
         if self.enable_torque_feedback:
             # ZMQ subscriber used to get the extenral joint torque from the UR follower arm
             self.ur_torque_sub = ZMQSubscriber(zmq_addresses["joint_torque_sub"])
-            while self.ur_torque_sub.message is None:
-                self.get_logger().info(f"Has not received UR {self.name}'s external joint torques")
+            while rclpy.ok() and self.ur_torque_sub.message is None:
+                self.get_logger().info(
+                    f"Has not received UR {self.name}'s external joint torques",
+                    throttle_duration_sec=2.0,
+                )
                 time.sleep(0.1)
             # ROS publisher for re-publishing UR's external joint torque
             self.obs_ur_torque_pub = self.create_publisher(JointState, f'/ur/{self.name}/obs_ur_torque', 10)
@@ -126,13 +129,14 @@ def main(args=None):
     factr_teleop_ur_zmq = FACTRTeleopURZMQ()
 
     try:
-        while rclpy.ok():
-            rclpy.spin(factr_teleop_ur_zmq)
-    except KeyboardInterrupt:
-        factr_teleop_ur_zmq.get_logger().info("Keyboard interrupt received. Shutting down...")
-        factr_teleop_ur_zmq.shut_down()
+        rclpy.spin(factr_teleop_ur_zmq)
+    except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):
+        factr_teleop_ur_zmq.get_logger().info("Shutdown signal received. Shutting down...")
     finally:
-        rclpy.shutdown()
+        factr_teleop_ur_zmq.shut_down()
+        factr_teleop_ur_zmq.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == '__main__':

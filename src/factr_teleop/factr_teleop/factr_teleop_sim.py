@@ -38,9 +38,9 @@ class FACTRTeleopSim(FACTRTeleop):
     """
 
     def __init__(self):
-        super().__init__()
         self.server = None
         self.gripper_external_torque = 0.0
+        super().__init__()
 
     def _prepare_dynamixel(self):
         """
@@ -53,20 +53,18 @@ class FACTRTeleopSim(FACTRTeleop):
             "The number of motors and the number of joint signs must be the same"
         self.dynamixel_port = "/dev/serial/by-id/" + self.config["dynamixel"]["dynamixel_port"]
 
-        joint_ids = np.arange(self.num_motors) + 1
+        joint_ids = list(range(1, self.num_motors + 1))
         try:
-            self.driver = FakeDynamixelDriver(
-                joint_ids, #self.servo_types, self.dynamixel_port
-            )
+            self.driver = FakeDynamixelDriver(joint_ids)
         except FileNotFoundError:
             self.driver = None
             self.get_logger().info(f"Port {self.dynamixel_port} not found. Please check the connection.")
             return
-        self.driver.set_torque_mode(np.zeros(self.num_motors, dtype=bool))
+        self.driver.set_torque_mode(False)
         # set operating mode to current mode
         self.driver.set_operating_mode(0)
         # enable torque
-        self.driver.set_torque_mode(np.ones(self.num_motors, dtype=bool))
+        self.driver.set_torque_mode(True)
 
     def set_up_communication(self):
         host = "127.0.0.1"
@@ -93,9 +91,16 @@ class FACTRTeleopSim(FACTRTeleop):
         return external_torque
 
     def update_communication(self, leader_arm_pos, leader_gripper_pos):
+        if self.server is None:
+            return
         self.server.command_joint_state(
             np.concatenate([leader_arm_pos, np.atleast_1d(leader_gripper_pos)])
         )
+
+    def shut_down(self):
+        super().shut_down()
+        if hasattr(self, "server") and self.server is not None and hasattr(self.server, "close"):
+            self.server.close()
         
 
 def main(args=None):

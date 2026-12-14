@@ -16,8 +16,10 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 # ---------------------------------------------------------------------------
 
+from unittest.mock import MagicMock, patch
 import math
 import time
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
@@ -25,7 +27,7 @@ import rclpy
 from geometry_msgs.msg import WrenchStamped
 from rclpy.parameter import Parameter
 from sensor_msgs.msg import JointState
-from std_msgs.msg import Float64MultiArray
+from std_msgs.msg import Float64MultiArray, String
 
 from factr_teleop.dynamixel.driver import (
     CURRENT_CONTROL_MODE,
@@ -503,3 +505,98 @@ def test_vx300s_config_and_set_leader_joint_pos():
     finally:
         node.shut_down()
         node.destroy_node()
+
+
+def test_ur5e_ft_sensor_loads_follower_model_from_robot_description():
+    node = _create_mock_factr(
+        'ur5e.yaml',
+        torque_feedback_source='ft_sensor',
+        torque_feedback_tare_samples=1,
+    )
+    try:
+        urdf_xml = """
+        <robot name="test_follower_ur5e">
+          <link name="base_link"/>
+          <link name="l1"/><link name="l2"/><link name="l3"/>
+          <link name="l4"/><link name="l5"/><link name="l6"/>
+          <link name="tool0"/>
+          <joint name="shoulder_pan_joint" type="revolute">
+            <parent link="base_link"/><child link="l1"/>
+            <origin xyz="0 0 0.2" rpy="0 0 0"/><axis xyz="0 0 1"/>
+            <limit lower="-3.14" upper="3.14" effort="10" velocity="1"/>
+          </joint>
+          <joint name="shoulder_lift_joint" type="revolute">
+            <parent link="l1"/><child link="l2"/>
+            <origin xyz="0 0 0.2" rpy="0 0 0"/><axis xyz="0 1 0"/>
+            <limit lower="-3.14" upper="3.14" effort="10" velocity="1"/>
+          </joint>
+          <joint name="elbow_joint" type="revolute">
+            <parent link="l2"/><child link="l3"/>
+            <origin xyz="0.5 0 0" rpy="0 0 0"/><axis xyz="0 1 0"/>
+            <limit lower="-3.14" upper="3.14" effort="10" velocity="1"/>
+          </joint>
+          <joint name="wrist_1_joint" type="revolute">
+            <parent link="l3"/><child link="l4"/>
+            <origin xyz="0.4 0 0" rpy="0 0 0"/><axis xyz="0 1 0"/>
+            <limit lower="-3.14" upper="3.14" effort="10" velocity="1"/>
+          </joint>
+          <joint name="wrist_2_joint" type="revolute">
+            <parent link="l4"/><child link="l5"/>
+            <origin xyz="0 0.1 0" rpy="0 0 0"/><axis xyz="0 0 1"/>
+            <limit lower="-3.14" upper="3.14" effort="10" velocity="1"/>
+          </joint>
+          <joint name="wrist_3_joint" type="revolute">
+            <parent link="l5"/><child link="l6"/>
+            <origin xyz="0 0 0.1" rpy="0 0 0"/><axis xyz="0 1 0"/>
+            <limit lower="-3.14" upper="3.14" effort="10" velocity="1"/>
+          </joint>
+          <joint name="tool0_fixed" type="fixed">
+            <parent link="l6"/><child link="tool0"/>
+            <origin xyz="0 0 0.05" rpy="0 0 0"/>
+          </joint>
+        </robot>
+        """
+        node._robot_description_callback(String(data=urdf_xml))
+        assert node.follower_pin_model is not None
+        assert len(node.follower_pin_joint_pairs) == 6
+
+        w_tare = WrenchStamped()
+        node._ft_sensor_callback(w_tare)
+        w_load = WrenchStamped()
+        w_load.wrench.force.z = 10.0
+        node._ft_sensor_callback(w_load)
+
+        tau = node.get_leader_arm_external_joint_torque()
+        assert tau.shape == (6,)
+        assert np.linalg.norm(tau) > 0.1
+    finally:
+        node.shut_down()
+        node.destroy_node()
+
+
+def test_factr_teleop_sim_preserves_mujoco_server():
+    from factr_teleop.factr_teleop_sim import FACTRTeleopSim
+
+    orig_init = rclpy.node.Node.__init__
+
+    def wrapped_init(self_node, node_name, **kwargs):
+        kwargs['parameter_overrides'] = [
+            Parameter('config_file', Parameter.Type.STRING, 'ur5e.yaml'),
+            Parameter('use_mock_hardware', Parameter.Type.BOOL, True),
+        ]
+        return orig_init(self_node, node_name, **kwargs)
+
+    fake_server = MagicMock()
+    rclpy.node.Node.__init__ = wrapped_init
+    try:
+        with patch('factr_teleop.factr_teleop_sim.MujocoRobotServer', return_value=fake_server):
+            node = FACTRTeleopSim()
+        try:
+            assert node.server is fake_server
+            node.update_communication(np.zeros(6), 0.1)
+            fake_server.command_joint_state.assert_called_once()
+        finally:
+            node.shut_down()
+            node.destroy_node()
+    finally:
+        rclpy.node.Node.__init__ = orig_init

@@ -24,8 +24,8 @@ import numpy as np
 import pinocchio as pin
 from abc import ABC, abstractmethod
 
+import rclpy
 from rclpy.node import Node
-from python_utils.utils import get_workspace_root
 from factr_teleop.dynamixel.driver import DynamixelDriver
 import factr_teleop
 
@@ -261,16 +261,27 @@ class FACTRTeleop(Node, ABC):
             return
 
         curr_pos, _, _, _ = self.get_leader_joint_states()
-        while (np.linalg.norm(curr_pos - self.initial_match_joint_pos[0:self.num_arm_joints]) > 0.6):
+        match_timeout_s = float(
+            self.config.get("arm_teleop", {}).get("initialization", {}).get("match_timeout_s", 0.0)
+        )
+        t_start = time.monotonic()
+        while rclpy.ok() and (np.linalg.norm(curr_pos - self.initial_match_joint_pos[0:self.num_arm_joints]) > 0.6):
             current_joint_error = np.linalg.norm(
                 curr_pos - self.initial_match_joint_pos[0:self.num_arm_joints]
             )
             self.get_logger().info(
                 f"FACTR TELEOP {self.name}: Please match starting joint pos. Current error: {current_joint_error}"
             )
-            curr_pos, _, _, _ = self.get_leader_joint_states()
+            if match_timeout_s > 0.0 and (time.monotonic() - t_start) >= match_timeout_s:
+                self.get_logger().warning(
+                    f"FACTR TELEOP {self.name}: Startup position match timed out after {match_timeout_s:.1f}s."
+                )
+                break
+            rclpy.spin_once(self, timeout_sec=0.0)
             time.sleep(0.5)
-        self.get_logger().info(f"FACTR TELEOP {self.name}: Initial joint position matched.")
+            curr_pos, _, _, _ = self.get_leader_joint_states()
+        if rclpy.ok():
+            self.get_logger().info(f"FACTR TELEOP {self.name}: Initial joint position matched.")
 
     def shut_down(self):
         """
@@ -316,8 +327,12 @@ class FACTRTeleop(Node, ABC):
         kp = self.config["controller"]["joint_position_control"]["kp"]
         kd = self.config["controller"]["joint_position_control"]["kd"]
 
+        if not hasattr(self, "driver") or self.driver is None:
+            return
         curr_pos, curr_vel, curr_gripper_pos, curr_gripper_vel = self.get_leader_joint_states()
-        while (np.linalg.norm(curr_pos - goal_joint_pos) > 0.1):
+        max_steps = 2000
+        step = 0
+        while rclpy.ok() and (np.linalg.norm(curr_pos - goal_joint_pos) > 0.1) and step < max_steps:
             next_joint_pos_target = np.where(
                 np.abs(curr_pos - goal_joint_pos) > interpolation_step_size, 
                 curr_pos + interpolation_step_size*np.sign(goal_joint_pos-curr_pos),
@@ -327,6 +342,7 @@ class FACTRTeleop(Node, ABC):
             gripper_torque = -kp*(curr_gripper_pos-goal_gripper_pos)-kd*(curr_gripper_vel)
             self.set_leader_joint_torque(torque, gripper_torque)
             curr_pos, curr_vel, curr_gripper_pos, curr_gripper_vel = self.get_leader_joint_states()
+            step += 1
     
     def set_leader_joint_torque(self, arm_torque, gripper_torque):
         """

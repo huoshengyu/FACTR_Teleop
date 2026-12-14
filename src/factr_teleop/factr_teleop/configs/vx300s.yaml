@@ -77,5 +77,6 @@ communication:
   gripper_invert: False
   follower_gripper_joint_names: ["left_finger"]
   follower_gripper_ranges:
-    left_finger: [0.037, 0.015]
+    # Matches interbotix vx300s.urdf.xacro (finger_limit_upper=0.057 open, finger_limit_lower=0.021 closed)
+    left_finger: [0.057, 0.021]
   collision_info_topic: "collision/torques"

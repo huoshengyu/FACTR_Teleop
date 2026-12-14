@@ -27,14 +27,16 @@ FACTR Teleop subclass for UR5e / VX300s using ROS 2 topics.
 """
 
 import math
+import os
 import time
 import numpy as np
 import pinocchio as pin
 
 import rclpy
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from geometry_msgs.msg import WrenchStamped
 from sensor_msgs.msg import JointState
-from std_msgs.msg import Float64MultiArray
+from std_msgs.msg import Float64MultiArray, String
 
 from factr_teleop.factr_teleop import FACTRTeleop
 
@@ -142,7 +144,34 @@ class FACTRTeleopUR5eROS2(FACTRTeleop):
 
         coll_cfg = self.config["controller"].get("collision_avoidance", {})
         self.collision_avoidance_gain = float(coll_cfg.get("gain", 1.0))
+        self.collision_avoidance_static_gain = float(coll_cfg.get("static_gain", 0.0))
         self.collision_avoidance_max_torque = float(coll_cfg.get("max_torque", 10.0))
+
+        # Follower kinematics model for exact ft_sensor frame Jacobian
+        arm_cfg = self.config.get("arm_teleop", {})
+        self.follower_urdf_path = str(
+            self.declare_parameter("follower_urdf", str(arm_cfg.get("follower_urdf", "")))
+            .get_parameter_value()
+            .string_value
+        )
+        self.ft_sensor_frame = str(
+            self.declare_parameter(
+                "ft_sensor_frame",
+                str(comm_cfg.get("ft_sensor_frame", arm_cfg.get("ft_sensor_frame", "tool0"))),
+            )
+            .get_parameter_value()
+            .string_value
+        )
+        self.robot_description_topic = str(
+            comm_cfg.get("robot_description_topic", "robot_description")
+        )
+        self.follower_pin_model = None
+        self.follower_pin_data = None
+        self.follower_pin_joint_pairs = []
+        self.follower_ft_frame_id = None
+        self._warned_missing_follower_model = False
+        if self.follower_urdf_path:
+            self._load_follower_model_from_file(self.follower_urdf_path)
 
         # Storage for latest incoming messages
         self._follower_joint_state_msg = None
@@ -220,6 +249,19 @@ class FACTRTeleopUR5eROS2(FACTRTeleop):
                 10,
             )
 
+        if self.robot_description_topic:
+            desc_qos = QoSProfile(
+                depth=1,
+                durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                reliability=ReliabilityPolicy.RELIABLE,
+            )
+            self.robot_description_sub = self.create_subscription(
+                String,
+                self.robot_description_topic,
+                self._robot_description_callback,
+                desc_qos,
+            )
+
         if self.enable_torque_feedback and not getattr(self, "use_mock_hardware", False):
             t0 = time.time()
             while self._follower_joint_state_msg is None:
@@ -229,6 +271,83 @@ class FACTRTeleopUR5eROS2(FACTRTeleop):
                     )
                     break
                 rclpy.spin_once(self, timeout_sec=0.05)
+
+    def _configure_follower_pin_model(self, model) -> bool:
+        """Map follower arm joint indices and F/T frame ID on a Pinocchio model."""
+        joint_pairs = []
+        target_names = (
+            list(self.follower_joint_names[: self.num_arm_joints])
+            if self.follower_joint_names
+            else []
+        )
+        if target_names:
+            model_names = list(model.names)
+            for target in target_names:
+                matched_jid = None
+                for jid in range(1, len(model_names)):
+                    jname = model_names[jid]
+                    if jname == target or jname.endswith(target):
+                        if model.joints[jid].nv == 1 and model.joints[jid].nq == 1:
+                            matched_jid = jid
+                            break
+                if matched_jid is None:
+                    return False
+                joint_pairs.append((model.joints[matched_jid].idx_q, model.joints[matched_jid].idx_v))
+        else:
+            for jid in range(1, model.njoints):
+                if model.joints[jid].nv == 1 and model.joints[jid].nq == 1:
+                    joint_pairs.append((model.joints[jid].idx_q, model.joints[jid].idx_v))
+                if len(joint_pairs) == self.num_arm_joints:
+                    break
+            if len(joint_pairs) != self.num_arm_joints:
+                return False
+
+        frame_id = None
+        candidates = [self.ft_sensor_frame, "ft_sensor", "tool0", "wrist_3_link", "ee_gripper_link"]
+        for cand in candidates:
+            if not cand:
+                continue
+            for fid, frame in enumerate(model.frames):
+                if frame.name == cand or frame.name.endswith(f"/{cand}") or frame.name.endswith(cand):
+                    frame_id = fid
+                    break
+            if frame_id is not None:
+                break
+        if frame_id is None and model.nframes > 0:
+            frame_id = model.nframes - 1
+
+        self.follower_pin_model = model
+        self.follower_pin_data = model.createData()
+        self.follower_pin_joint_pairs = joint_pairs
+        self.follower_ft_frame_id = frame_id
+        self._warned_missing_follower_model = False
+        self.get_logger().info(
+            f"Loaded follower Pinocchio model ({model.njoints - 1} joints) for F/T Jacobian on "
+            f"frame '{model.frames[frame_id].name if frame_id is not None else 'root'}'."
+        )
+        return True
+
+    def _load_follower_model_from_file(self, urdf_path: str) -> bool:
+        if not urdf_path or not os.path.isfile(urdf_path):
+            return False
+        try:
+            model = pin.buildModelFromUrdf(urdf_path)
+            return self._configure_follower_pin_model(model)
+        except Exception as exc:
+            self.get_logger().warning(f"Failed to load follower URDF '{urdf_path}': {exc}")
+            return False
+
+    def _robot_description_callback(self, msg: String):
+        if not msg.data or self.follower_pin_model is not None:
+            return
+        try:
+            model = pin.buildModelFromXML(msg.data)
+            self._configure_follower_pin_model(model)
+        except Exception as exc:
+            self.get_logger().warning(
+                f"Failed to parse follower model from '{self.robot_description_topic}': {exc}",
+                throttle_duration_sec=5.0,
+            )
 
     @staticmethod
     def _find_joint_index(msg_names, target_name: str):
@@ -359,27 +478,29 @@ class FACTRTeleopUR5eROS2(FACTRTeleop):
         target_arm_pos = self._map_joint_values(msg.name, msg.position, curr_arm_pos)
 
         target_grip_pos = curr_grip_pos
+        matched_grip_idx = None
+        if msg.name:
+            for gname in ("gripper", "left_finger", "finger_joint"):
+                matched_grip_idx = self._find_joint_index(msg.name, gname)
+                if matched_grip_idx is not None:
+                    break
         if msg.position:
-            if msg.name:
-                for gname in ("gripper", "left_finger", "finger_joint"):
-                    match_idx = self._find_joint_index(msg.name, gname)
-                    if match_idx is not None and match_idx < len(msg.position):
-                        target_grip_pos = float(msg.position[match_idx])
-                        break
-                else:
-                    if len(msg.position) > self.num_arm_joints:
-                        target_grip_pos = float(msg.position[self.num_arm_joints])
+            if matched_grip_idx is not None and matched_grip_idx < len(msg.position):
+                target_grip_pos = float(msg.position[matched_grip_idx])
             elif len(msg.position) > self.num_arm_joints:
                 target_grip_pos = float(msg.position[self.num_arm_joints])
 
         now_sec = self.get_clock().now().nanoseconds * 1e-9
         if msg.velocity:
             target_arm_vel = self._map_joint_values(msg.name, msg.velocity, curr_arm_vel)
-            target_grip_vel = (
-                float(msg.velocity[self.num_arm_joints])
-                if len(msg.velocity) > self.num_arm_joints
-                else 0.0
-            )
+            if matched_grip_idx is not None and matched_grip_idx < len(msg.velocity):
+                target_grip_vel = float(msg.velocity[matched_grip_idx])
+            elif not msg.name and len(msg.velocity) > self.num_arm_joints:
+                target_grip_vel = float(msg.velocity[self.num_arm_joints])
+            elif len(msg.velocity) > self.num_arm_joints and matched_grip_idx is None:
+                target_grip_vel = float(msg.velocity[self.num_arm_joints])
+            else:
+                target_grip_vel = 0.0
         elif self._last_sim_leader_stamp is not None and (now_sec - self._last_sim_leader_stamp) > 1e-4:
             dt = now_sec - self._last_sim_leader_stamp
             target_arm_vel = (target_arm_pos - curr_arm_pos) / dt
@@ -439,6 +560,28 @@ class FACTRTeleopUR5eROS2(FACTRTeleop):
             q_arm = self._extract_arm_positions(arm_msg)
             if q_arm is None:
                 q_arm, _, _, _ = self.get_leader_joint_states()
+            if self.follower_pin_model is not None and self.follower_ft_frame_id is not None:
+                q_full = pin.neutral(self.follower_pin_model)
+                for idx, (idx_q, _idx_v) in enumerate(self.follower_pin_joint_pairs):
+                    if idx < len(q_arm):
+                        q_full[idx_q] = float(q_arm[idx])
+                pin.computeJointJacobians(self.follower_pin_model, self.follower_pin_data, q_full)
+                pin.updateFramePlacements(self.follower_pin_model, self.follower_pin_data)
+                J_full = pin.getFrameJacobian(
+                    self.follower_pin_model,
+                    self.follower_pin_data,
+                    self.follower_ft_frame_id,
+                    pin.LOCAL,
+                )
+                vel_cols = [idx_v for _idx_q, idx_v in self.follower_pin_joint_pairs]
+                J_arm = J_full[:, vel_cols]
+                return np.asarray(J_arm.T @ self._ft_wrench_filtered, dtype=float)
+            if not self._warned_missing_follower_model:
+                self._warned_missing_follower_model = True
+                self.get_logger().warning(
+                    "Follower URDF model unavailable; falling back to leader model for F/T Jacobian "
+                    f"until '{self.robot_description_topic}' or 'follower_urdf' is provided."
+                )
             J = pin.computeJointJacobian(self.pin_model, self.pin_data, q_arm, self.num_arm_joints)
             return np.asarray(J.T @ self._ft_wrench_filtered, dtype=float)
 
@@ -567,7 +710,10 @@ class FACTRTeleopUR5eROS2(FACTRTeleop):
             if abs(tau_c) > 1e-4:
                 tau_dir = np.sign(tau_c)
                 vel_toward_collision = max(0.0, -arm_joint_vel[i] * tau_dir)
-                resistive_torque = self.collision_avoidance_gain * vel_toward_collision * tau_c
+                resistive_torque = (
+                    self.collision_avoidance_gain * vel_toward_collision
+                    + self.collision_avoidance_static_gain
+                ) * tau_c
                 tau_collision[i] = np.clip(
                     resistive_torque,
                     -self.collision_avoidance_max_torque,

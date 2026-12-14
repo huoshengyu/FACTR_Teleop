@@ -20,6 +20,7 @@
 # ---------------------------------------------------------------------------
 
 
+from contextlib import nullcontext
 from threading import Lock
 from typing import Protocol, Sequence
 
@@ -199,7 +200,7 @@ class DynamixelDriver(DynamixelDriverProtocol):
 
     def set_torque_mode(self, enable: bool):
         torque_value = TORQUE_ENABLE if enable else TORQUE_DISABLE
-        with self._lock:
+        with getattr(self, "_lock", nullcontext()):
             for dxl_id in self._ids:
                 dxl_comm_result, dxl_error = self._packetHandler.write1ByteTxRx(
                     self._portHandler, dxl_id, ADDR_TORQUE_ENABLE, torque_value
@@ -217,55 +218,58 @@ class DynamixelDriver(DynamixelDriverProtocol):
         return requested_mode
 
     def set_operating_mode(self, mode: int):
-        for idx, dxl_id in enumerate(self._ids):
-            target_mode = self._effective_mode(mode, idx)
-            dxl_comm_result, dxl_error = self._packetHandler.write1ByteTxRx(
-                self._portHandler, dxl_id, ADDR_OPERATING_MODE, target_mode
-            )
-            if dxl_comm_result != COMM_SUCCESS or dxl_error != 0:
-                raise RuntimeError(f"Failed to set operating mode for Dynamixel with ID {dxl_id}")
+        with getattr(self, "_lock", nullcontext()):
+            for idx, dxl_id in enumerate(self._ids):
+                target_mode = self._effective_mode(mode, idx)
+                dxl_comm_result, dxl_error = self._packetHandler.write1ByteTxRx(
+                    self._portHandler, dxl_id, ADDR_OPERATING_MODE, target_mode
+                )
+                if dxl_comm_result != COMM_SUCCESS or dxl_error != 0:
+                    raise RuntimeError(f"Failed to set operating mode for Dynamixel with ID {dxl_id}")
     
     def verify_operating_mode(self, expected_mode: int):
-        for idx, dxl_id in enumerate(self._ids):
-            target_mode = self._effective_mode(expected_mode, idx)
-            mode, dxl_comm_result, dxl_error = self._packetHandler.read1ByteTxRx(
-                self._portHandler, dxl_id, ADDR_OPERATING_MODE
-            )
-            if dxl_comm_result != COMM_SUCCESS or dxl_error != 0 or mode != target_mode:
-                raise RuntimeError(f"Operating mode mismatch for Dynamixel ID {dxl_id}")
+        with getattr(self, "_lock", nullcontext()):
+            for idx, dxl_id in enumerate(self._ids):
+                target_mode = self._effective_mode(expected_mode, idx)
+                mode, dxl_comm_result, dxl_error = self._packetHandler.read1ByteTxRx(
+                    self._portHandler, dxl_id, ADDR_OPERATING_MODE
+                )
+                if dxl_comm_result != COMM_SUCCESS or dxl_error != 0 or mode != target_mode:
+                    raise RuntimeError(f"Operating mode mismatch for Dynamixel ID {dxl_id}")
 
     def get_positions_and_velocities(self, tries=10):
         _positions = np.zeros(len(self._ids), dtype=int)
         _velocities = np.zeros(len(self._ids), dtype=int)
-        
-        # perform the group sync read transaction
-        dxl_comm_result = self._groupSyncRead.txRxPacket()
-        if dxl_comm_result != COMM_SUCCESS:
-            if tries > 0:
-                return self.get_positions_and_velocities(tries-1)
-            else:
+
+        with getattr(self, "_lock", nullcontext()):
+            dxl_comm_result = None
+            for _attempt in range(max(int(tries), 0) + 1):
+                dxl_comm_result = self._groupSyncRead.txRxPacket()
+                if dxl_comm_result == COMM_SUCCESS:
+                    break
+            if dxl_comm_result != COMM_SUCCESS:
                 raise RuntimeError(f"Warning, communication failed: {dxl_comm_result}")
-        
-        for i, dxl_id in enumerate(self._ids):
-            # read velocity data
-            if self._groupSyncRead.isAvailable(dxl_id, ADDR_PRESENT_VELOCITY, LEN_PRESENT_VELOCITY):
-                velocity = self._groupSyncRead.getData(dxl_id, ADDR_PRESENT_VELOCITY, LEN_PRESENT_VELOCITY)
-                # apply sign correction
-                if velocity > 0x7FFFFFFF:
-                    velocity -= 0x100000000
-                _velocities[i] = velocity
-            else:
-                raise RuntimeError(f"Failed to get velocity for Dynamixel with ID {dxl_id}")
-            
-            # read position data
-            if self._groupSyncRead.isAvailable(dxl_id, ADDR_PRESENT_POSITION, LEN_PRESENT_POSITION):
-                position = self._groupSyncRead.getData(dxl_id, ADDR_PRESENT_POSITION, LEN_PRESENT_POSITION)
-                # apply sign correction
-                if position > 0x7FFFFFFF:
-                    position -= 0x100000000
-                _positions[i] = position
-            else:
-                raise RuntimeError(f"Failed to get position for Dynamixel with ID {dxl_id}")
+
+            for i, dxl_id in enumerate(self._ids):
+                # read velocity data
+                if self._groupSyncRead.isAvailable(dxl_id, ADDR_PRESENT_VELOCITY, LEN_PRESENT_VELOCITY):
+                    velocity = self._groupSyncRead.getData(dxl_id, ADDR_PRESENT_VELOCITY, LEN_PRESENT_VELOCITY)
+                    # apply sign correction
+                    if velocity > 0x7FFFFFFF:
+                        velocity -= 0x100000000
+                    _velocities[i] = velocity
+                else:
+                    raise RuntimeError(f"Failed to get velocity for Dynamixel with ID {dxl_id}")
+
+                # read position data
+                if self._groupSyncRead.isAvailable(dxl_id, ADDR_PRESENT_POSITION, LEN_PRESENT_POSITION):
+                    position = self._groupSyncRead.getData(dxl_id, ADDR_PRESENT_POSITION, LEN_PRESENT_POSITION)
+                    # apply sign correction
+                    if position > 0x7FFFFFFF:
+                        position -= 0x100000000
+                    _positions[i] = position
+                else:
+                    raise RuntimeError(f"Failed to get position for Dynamixel with ID {dxl_id}")
             
         self._positions = _positions
         self._velocities = _velocities
@@ -282,15 +286,17 @@ class DynamixelDriver(DynamixelDriverProtocol):
         if sync_write is None or not id_value_pairs:
             return
         sync_write.clearParam()
-        for dxl_id, raw_val in id_value_pairs:
-            val = int(raw_val)
-            param_bytes = [DXL_LOBYTE(val), DXL_HIBYTE(val)]
-            if not sync_write.addParam(dxl_id, param_bytes):
-                raise RuntimeError(f"Failed to set {label} for Dynamixel with ID {dxl_id}")
-        dxl_comm_result = sync_write.txPacket()
-        sync_write.clearParam()
-        if dxl_comm_result != COMM_SUCCESS:
-            raise RuntimeError(f"Failed to syncwrite {label}")
+        try:
+            for dxl_id, raw_val in id_value_pairs:
+                val = int(raw_val)
+                param_bytes = [DXL_LOBYTE(val), DXL_HIBYTE(val)]
+                if not sync_write.addParam(dxl_id, param_bytes):
+                    raise RuntimeError(f"Failed to set {label} for Dynamixel with ID {dxl_id}")
+            dxl_comm_result = sync_write.txPacket()
+            if dxl_comm_result != COMM_SUCCESS:
+                raise RuntimeError(f"Failed to syncwrite {label}")
+        finally:
+            sync_write.clearParam()
 
     def set_current(self, currents: Sequence[float]):
         if len(currents) != len(self._ids):
@@ -300,7 +306,12 @@ class DynamixelDriver(DynamixelDriverProtocol):
 
         clipped = np.clip(currents, -900, 900)
         pairs = [(self._ids[i], clipped[i]) for i in self._current_indices]
-        self._sync_write_int16(self._groupSyncWrite, pairs, "goal current")
+        lock = getattr(self, "_lock", None)
+        if lock is not None:
+            with lock:
+                self._sync_write_int16(self._groupSyncWrite, pairs, "goal current")
+        else:
+            self._sync_write_int16(self._groupSyncWrite, pairs, "goal current")
 
     def set_pwm(self, pwms: Sequence[float]):
         if len(pwms) != len(self._ids):
@@ -310,7 +321,12 @@ class DynamixelDriver(DynamixelDriverProtocol):
 
         clipped = np.clip(pwms, -PWM_LIMIT, PWM_LIMIT)
         pairs = [(self._ids[i], clipped[i]) for i in self._pwm_indices]
-        self._sync_write_int16(self._groupSyncWritePwm, pairs, "goal PWM")
+        lock = getattr(self, "_lock", None)
+        if lock is not None:
+            with lock:
+                self._sync_write_int16(self._groupSyncWritePwm, pairs, "goal PWM")
+        else:
+            self._sync_write_int16(self._groupSyncWritePwm, pairs, "goal PWM")
 
     def set_torque(self, torques: Sequence[float]):
         if len(torques) != len(self._ids):
@@ -319,6 +335,14 @@ class DynamixelDriver(DynamixelDriverProtocol):
             raise RuntimeError("Torque must be enabled to set torques")
 
         scaled = self.torque_to_command_map * np.asarray(torques, dtype=float)
+        lock = getattr(self, "_lock", None)
+        if lock is not None:
+            with lock:
+                self._write_scaled_torques(scaled)
+        else:
+            self._write_scaled_torques(scaled)
+
+    def _write_scaled_torques(self, scaled: np.ndarray):
         if self._current_indices:
             current_vals = np.clip(scaled, -900, 900)
             self._sync_write_int16(
@@ -341,7 +365,7 @@ def main():
     port = "/dev/serial/by-id/usb-FTDI_USB__-__Serial_Converter_FT8ISV6J-if00-port0"
 
     try:
-        driver = DynamixelDriver(ids, ["XM430"] * len(ids), port=port, baudrate=4000000)
+        driver = DynamixelDriver(ids, ["XM430_W210_T"] * len(ids), port=port, baudrate=4000000)
     except FileNotFoundError:
         print(f"Port {port} not found. Please check the connection.")
         return

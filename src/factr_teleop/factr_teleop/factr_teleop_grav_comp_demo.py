@@ -54,13 +54,14 @@ def main(args=None):
     factr_teleop_grav_comp = FACTRTeleopGravComp()
 
     try:
-        while rclpy.ok():
-            rclpy.spin(factr_teleop_grav_comp)
-    except KeyboardInterrupt:
-        factr_teleop_grav_comp.get_logger().info("Keyboard interrupt received. Shutting down...")
-        factr_teleop_grav_comp.shut_down()
+        rclpy.spin(factr_teleop_grav_comp)
+    except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):
+        factr_teleop_grav_comp.get_logger().info("Shutdown signal received. Shutting down...")
     finally:
-        rclpy.shutdown()
+        factr_teleop_grav_comp.shut_down()
+        factr_teleop_grav_comp.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == '__main__':
