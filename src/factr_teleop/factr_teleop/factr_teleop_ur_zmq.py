@@ -105,7 +105,9 @@ class FACTRTeleopURZMQ(FACTRTeleop):
     
     def get_leader_arm_external_joint_torque(self):
         external_torque = self.ur_torque_sub.message
-        # re-publishe UR external joint torque to ROS
+        if external_torque is None:
+            return np.zeros(self.num_arm_joints)
+        # re-publish UR external joint torque to ROS
         self.obs_ur_torque_pub.publish(create_array_msg(external_torque))
         return external_torque
 
@@ -121,7 +123,8 @@ class FACTRTeleopURZMQ(FACTRTeleop):
         # publish the current UR follower arm joint state to ROS for behavior cloning
         # data collection purposes.
         ur_state = self.ur_joint_state_sub.message
-        self.obs_ur_state_pub.publish(create_array_msg(ur_state))
+        if ur_state is not None:
+            self.obs_ur_state_pub.publish(create_array_msg(ur_state))
         
 
 def main(args=None):

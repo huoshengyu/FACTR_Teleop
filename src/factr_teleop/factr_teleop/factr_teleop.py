@@ -68,7 +68,8 @@ class FACTRTeleop(Node, ABC):
         super().__init__('factr_teleop')
 
         config_file_name = self.declare_parameter('config_file', 'ur5e.yaml').get_parameter_value().string_value
-        self.use_mock_hardware = self.declare_parameter('use_mock_hardware', False).get_parameter_value().bool_value
+        default_mock = bool(getattr(self, "_default_use_mock_hardware", False))
+        self.use_mock_hardware = self.declare_parameter('use_mock_hardware', default_mock).get_parameter_value().bool_value
         config_path = os.path.join(os.path.dirname(factr_teleop.__file__), f"configs/{config_file_name}")
         with open(config_path, 'r') as config_file:
             self.config = yaml.safe_load(config_file)
@@ -176,7 +177,7 @@ class FACTRTeleop(Node, ABC):
             self.driver = DynamixelDriver(
                 joint_ids, self.servo_types, self.dynamixel_port
             )
-        except FileNotFoundError as exc:
+        except (FileNotFoundError, RuntimeError) as exc:
             raise RuntimeError(
                 f"Dynamixel port {self.dynamixel_port} not found. Please check the connection."
             ) from exc
@@ -289,8 +290,12 @@ class FACTRTeleop(Node, ABC):
         """
         if not hasattr(self, "driver") or self.driver is None:
             return
-        self.set_leader_joint_torque(np.zeros(self.num_arm_joints), 0.0)
-        self.driver.set_torque_mode(False)
+        try:
+            self.set_leader_joint_torque(np.zeros(self.num_arm_joints), 0.0)
+            self.driver.set_torque_mode(False)
+        finally:
+            if hasattr(self.driver, "close"):
+                self.driver.close()
 
     def get_leader_joint_states(self):
         """
@@ -341,6 +346,7 @@ class FACTRTeleop(Node, ABC):
             torque = -kp*(curr_pos-next_joint_pos_target)-kd*(curr_vel)
             gripper_torque = -kp*(curr_gripper_pos-goal_gripper_pos)-kd*(curr_gripper_vel)
             self.set_leader_joint_torque(torque, gripper_torque)
+            time.sleep(self.dt)
             curr_pos, curr_vel, curr_gripper_pos, curr_gripper_vel = self.get_leader_joint_states()
             step += 1
     

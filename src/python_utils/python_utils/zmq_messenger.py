@@ -32,7 +32,9 @@ class ZMQSubscriber:
         self._sub_socket.connect(ip_address)
         self._sub_socket.setsockopt(zmq.SUBSCRIBE, b'')
 
-        self._subscriber_thread = threading.Thread(target=self._update_value)
+        self._stop_event = threading.Event()
+        self._sub_socket.setsockopt(zmq.RCVTIMEO, 200)
+        self._subscriber_thread = threading.Thread(target=self._update_value, daemon=True)
         self._subscriber_thread.start()
 
         self._value = None
@@ -45,11 +47,22 @@ class ZMQSubscriber:
             print("The subscriber has not received a message")
         self.last_message = self._value
         return self._value
-    
+
+    def stop(self):
+        self._stop_event.set()
+        if self._subscriber_thread.is_alive():
+            self._subscriber_thread.join(timeout=1.0)
+        self._sub_socket.close()
+
     def _update_value(self):
-        while(True):
-            message = self._sub_socket.recv()
-            self._value = np.frombuffer(message).astype(np.float32)
+        while not self._stop_event.is_set():
+            try:
+                message = self._sub_socket.recv()
+                self._value = np.frombuffer(message).astype(np.float32)
+            except zmq.Again:
+                continue
+            except zmq.ZMQError:
+                break
 
 
 class ZMQPublisher:

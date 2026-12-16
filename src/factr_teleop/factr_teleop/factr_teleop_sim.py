@@ -37,6 +37,8 @@ class FACTRTeleopSim(FACTRTeleop):
     A simulation class for FACTR teleoperation.
     """
 
+    _default_use_mock_hardware = True
+
     def __init__(self):
         self.server = None
         self.gripper_external_torque = 0.0
@@ -54,12 +56,7 @@ class FACTRTeleopSim(FACTRTeleop):
         self.dynamixel_port = "/dev/serial/by-id/" + self.config["dynamixel"]["dynamixel_port"]
 
         joint_ids = list(range(1, self.num_motors + 1))
-        try:
-            self.driver = FakeDynamixelDriver(joint_ids)
-        except FileNotFoundError:
-            self.driver = None
-            self.get_logger().info(f"Port {self.dynamixel_port} not found. Please check the connection.")
-            return
+        self.driver = FakeDynamixelDriver(joint_ids)
         self.driver.set_torque_mode(False)
         # set operating mode to current mode
         self.driver.set_operating_mode(0)
@@ -93,27 +90,35 @@ class FACTRTeleopSim(FACTRTeleop):
     def update_communication(self, leader_arm_pos, leader_gripper_pos):
         if self.server is None:
             return
+        grip_max = getattr(self, "gripper_limit_max", 0.8) or 0.8
+        norm_gripper = float(np.clip(float(leader_gripper_pos) / grip_max, 0.0, 1.0))
         self.server.command_joint_state(
-            np.concatenate([leader_arm_pos, np.atleast_1d(leader_gripper_pos)])
+            np.concatenate([leader_arm_pos, np.atleast_1d(norm_gripper)])
         )
 
     def shut_down(self):
         super().shut_down()
-        if hasattr(self, "server") and self.server is not None and hasattr(self.server, "close"):
-            self.server.close()
-        
+        if hasattr(self, "server") and self.server is not None:
+            if hasattr(self.server, "stop"):
+                self.server.stop()
+            elif hasattr(self.server, "close"):
+                self.server.close()
+
 
 def main(args=None):
     rclpy.init(args=args)
-    factr_teleop_sim = FACTRTeleopSim()
+    factr_teleop_sim = None
 
     try:
+        factr_teleop_sim = FACTRTeleopSim()
         rclpy.spin(factr_teleop_sim)
-    except KeyboardInterrupt:
-        factr_teleop_sim.get_logger().info("Keyboard interrupt received. Shutting down...")
-        factr_teleop_sim.shut_down()
+    except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):
+        if factr_teleop_sim is not None:
+            factr_teleop_sim.get_logger().info("Keyboard interrupt received. Shutting down...")
     finally:
-        factr_teleop_sim.destroy_node()
+        if factr_teleop_sim is not None:
+            factr_teleop_sim.shut_down()
+            factr_teleop_sim.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()
 
