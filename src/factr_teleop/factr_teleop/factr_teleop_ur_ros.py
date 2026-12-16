@@ -173,12 +173,23 @@ class FACTRTeleopUR5eROS2(FACTRTeleop):
         if self.follower_urdf_path:
             self._load_follower_model_from_file(self.follower_urdf_path)
 
-        # Storage for latest incoming messages
+        # Storage for latest incoming messages and staleness timestamps
+        self.feedback_timeout_s = float(
+            self.declare_parameter(
+                "feedback_timeout_s",
+                float(comm_cfg.get("feedback_timeout_s", 0.5)),
+            )
+            .get_parameter_value()
+            .double_value
+        )
         self._follower_joint_state_msg = None
         self._latest_follower_arm_msg = None
+        self._latest_follower_arm_stamp = None
         self._latest_follower_gripper_state_msg = None
         self._follower_gripper_msg = None
         self._collision_info_msg = None
+        self._collision_info_stamp = None
+        self._ft_wrench_stamp = None
         self._last_sim_leader_stamp = None
 
         self.follower_joint_state_sub = self.create_subscription(
@@ -303,7 +314,14 @@ class FACTRTeleopUR5eROS2(FACTRTeleop):
                 return False
 
         frame_id = None
-        candidates = [self.ft_sensor_frame, "ft_sensor", "tool0", "wrist_3_link", "ee_gripper_link"]
+        candidates = [
+            self.ft_sensor_frame,
+            "tool0_controller",
+            "ft_sensor",
+            "tool0",
+            "wrist_3_link",
+            "ee_gripper_link",
+        ]
         for cand in candidates:
             if not cand:
                 continue
@@ -378,6 +396,7 @@ class FACTRTeleopUR5eROS2(FACTRTeleop):
         has_arm = self._extract_arm_positions(msg) is not None
         if has_arm:
             self._latest_follower_arm_msg = msg
+            self._latest_follower_arm_stamp = time.monotonic()
             if (
                 self.torque_feedback_source == "joint_states_tare"
                 and self._effort_tare is None
@@ -415,6 +434,7 @@ class FACTRTeleopUR5eROS2(FACTRTeleop):
             if self._ft_wrench_tare is None:
                 return
         net_wrench = raw - self._ft_wrench_tare
+        self._ft_wrench_stamp = time.monotonic()
         if self._ft_wrench_filtered is None:
             self._ft_wrench_filtered = net_wrench
         else:
@@ -426,6 +446,7 @@ class FACTRTeleopUR5eROS2(FACTRTeleop):
 
     def _collision_info_callback(self, msg: JointState):
         self._collision_info_msg = msg
+        self._collision_info_stamp = time.monotonic()
 
     def _extract_arm_positions(self, msg: JointState):
         """Return (num_arm_joints,) follower positions if all arm joints are present, else None."""
@@ -552,9 +573,16 @@ class FACTRTeleopUR5eROS2(FACTRTeleop):
         padded = efforts + [0.0] * (self.num_arm_joints - len(efforts))
         return np.array(padded, dtype=float)
 
+    def _is_stale(self, stamp) -> bool:
+        return (
+            stamp is not None
+            and self.feedback_timeout_s > 0.0
+            and (time.monotonic() - stamp) > self.feedback_timeout_s
+        )
+
     def get_leader_arm_external_joint_torque(self):
         if self.torque_feedback_source == "ft_sensor":
-            if self._ft_wrench_filtered is None:
+            if self._ft_wrench_filtered is None or self._is_stale(self._ft_wrench_stamp):
                 return np.zeros(self.num_arm_joints)
             arm_msg = self._latest_follower_arm_msg or self._follower_joint_state_msg
             q_arm = self._extract_arm_positions(arm_msg)
@@ -585,6 +613,8 @@ class FACTRTeleopUR5eROS2(FACTRTeleop):
             J = pin.computeJointJacobian(self.pin_model, self.pin_data, q_arm, self.num_arm_joints)
             return np.asarray(J.T @ self._ft_wrench_filtered, dtype=float)
 
+        if self._is_stale(self._latest_follower_arm_stamp):
+            return np.zeros(self.num_arm_joints)
         msg = self._latest_follower_arm_msg or self._follower_joint_state_msg
         if msg is None:
             return np.zeros(self.num_arm_joints)
@@ -673,9 +703,16 @@ class FACTRTeleopUR5eROS2(FACTRTeleop):
             f_pos = gripper_feedback.get("position")
             if f_pos is None or not np.isfinite(f_pos):
                 return 0.0
-            open_pos, closed_pos = self.follower_gripper_ranges.get(
-                gripper_feedback.get("name"), [0.0, self.gripper_limit_max]
-            )
+            gname = gripper_feedback.get("name")
+            range_vals = None
+            if gname in self.follower_gripper_ranges:
+                range_vals = self.follower_gripper_ranges[gname]
+            elif isinstance(gname, str):
+                for key, rng in self.follower_gripper_ranges.items():
+                    if gname.endswith(key):
+                        range_vals = rng
+                        break
+            open_pos, closed_pos = range_vals if range_vals is not None else [0.0, self.gripper_limit_max]
             span = float(closed_pos) - float(open_pos)
             if abs(span) < 1e-9:
                 return 0.0
@@ -691,6 +728,8 @@ class FACTRTeleopUR5eROS2(FACTRTeleop):
         return 0.0
 
     def get_collision_info(self):
+        if self._is_stale(self._collision_info_stamp):
+            return None
         if self._collision_info_msg is not None and self._collision_info_msg.effort:
             return {"torques": self._extract_arm_efforts(self._collision_info_msg), "available": True}
         return None
@@ -806,14 +845,17 @@ class FACTRTeleopUR5eROS2(FACTRTeleop):
 
 def main(args=None):
     rclpy.init(args=args)
-    node = FACTRTeleopUR5eROS2()
+    node = None
     try:
+        node = FACTRTeleopUR5eROS2()
         rclpy.spin(node)
     except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):
-        node.get_logger().info("Shutdown signal received. Shutting down...")
+        if node is not None:
+            node.get_logger().info("Shutdown signal received. Shutting down...")
     finally:
-        node.shut_down()
-        node.destroy_node()
+        if node is not None:
+            node.shut_down()
+            node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()
 
