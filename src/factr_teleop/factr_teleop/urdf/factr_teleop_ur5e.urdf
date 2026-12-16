@@ -3,10 +3,11 @@
   FACTR Teleop 1/2-Scale UR5e Leader Arm (factr_teleop_ur5e.urdf)
   Based on FACTR's preexisting Franka design (factr_teleop_franka.urdf),
   preserving the FACTR Franka gripper handle/controller (meshes/link_7.STL),
-  with structurally reinforced PLA links (total mass: 888.52 g).
+  with structurally reinforced PLA links (total mass: 913.13 g).
 
-  Kinematic scale: 0.5x nominal Universal Robots UR5e (with physical UR5e shoulder/elbow offsets)
-    d1 = 0.08125 m (0.1625 / 2)
+  Kinematic scale: 0.5x nominal Universal Robots UR5e (with physical UR5e shoulder/elbow offsets;
+  base turret raised +28.75 mm downstream of Joint 1 bearing so Motor 2 XM430 seats vertically)
+    d1 = 0.11000 m (nominal 0.08125 m + 0.02875 m vertical Motor 2 clearance)
     a2 = 0.21250 m (0.4250 / 2), shoulder_offset = +0.0690 m (+0.138 / 2)
     a3 = 0.19610 m (0.3922 / 2), elbow_offset    = -0.0655 m (-0.131 / 2 -> net +0.0035 m)
     d4 = 0.06665 m (0.1333 / 2, wrist_2 offset   = +0.06315 m from forearm)
@@ -94,16 +95,16 @@
   <joint name="shoulder_pan_joint" type="revolute">
     <parent link="base_link"/>
     <child link="shoulder_link"/>
-    <origin xyz="0 0 0.08125" rpy="0 0 3.141592653589793"/>
+    <origin xyz="0 0 0.11" rpy="0 0 3.141592653589793"/>
     <axis xyz="0 0 1"/>
     <limit lower="-6.283185" upper="6.283185" effort="1.5" velocity="6.39"/>
   </joint>
 
   <link name="shoulder_link">
     <inertial>
-      <origin xyz="0.0125336 -0.0580924 -0.00923075" rpy="0 0 0"/>
-      <mass value="0.159216"/>
-      <inertia ixx="0.000138096" ixy="1.31989e-05" ixz="-6.52017e-06" iyy="7.03639e-05" iyz="2.6033e-05" izz="0.000141371"/>
+      <origin xyz="-3.36909e-19 -0.0430087 -0.0227941" rpy="0 0 0"/>
+      <mass value="0.183816"/>
+      <inertia ixx="0.000224032" ixy="1.33007e-21" ixz="-1.03037e-21" iyy="7.76282e-05" iyz="5.55801e-05" izz="0.000180159"/>
     </inertial>
     <visual name="shoulder_link_visual_0">
       <origin xyz="0 0 0" rpy="0 0 0"/>
@@ -119,27 +120,27 @@
       </geometry>
     </collision>
     <visual name="shoulder_link_visual_1">
-      <origin xyz="0 0 -0.04225" rpy="0 0 0"/>
+      <origin xyz="0 0 -0.071" rpy="0 0 0"/>
       <geometry>
         <mesh filename="meshes/dxl_horn_430.STL"/>
       </geometry>
       <material name="dxl_hinge_silver"/>
     </visual>
     <collision name="shoulder_link_collision_1">
-      <origin xyz="0 0 -0.04225" rpy="0 0 0"/>
+      <origin xyz="0 0 -0.071" rpy="0 0 0"/>
       <geometry>
         <mesh filename="meshes/dxl_horn_430.STL"/>
       </geometry>
     </collision>
     <visual name="shoulder_link_visual_2">
-      <origin xyz="0 -0.069 0" rpy="-1.5708 0 3.14159"/>
+      <origin xyz="0 -0.069 0" rpy="1.5708 -1.5708 0"/>
       <geometry>
         <mesh filename="meshes/dxl_xm430_w350.STL"/>
       </geometry>
       <material name="dxl_xm_dark"/>
     </visual>
     <collision name="shoulder_link_collision_2">
-      <origin xyz="0 -0.069 0" rpy="-1.5708 0 3.14159"/>
+      <origin xyz="0 -0.069 0" rpy="1.5708 -1.5708 0"/>
       <geometry>
         <mesh filename="meshes/dxl_xm430_w350.STL"/>
       </geometry>
