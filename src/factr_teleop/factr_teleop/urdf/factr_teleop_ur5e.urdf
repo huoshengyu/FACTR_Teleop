@@ -3,13 +3,14 @@
   FACTR Teleop 1/2-Scale UR5e Leader Arm (factr_teleop_ur5e.urdf)
   Based on FACTR's preexisting Franka design (factr_teleop_franka.urdf),
   preserving the FACTR Franka gripper handle/controller (meshes/link_7.STL),
-  with structurally reinforced PLA links (total mass: 913.13 g).
+  with structurally reinforced PLA links (total mass: 755.21 g).
 
   Kinematic scale: 0.5x nominal Universal Robots UR5e (with physical UR5e shoulder/elbow offsets;
-  base turret raised +28.75 mm downstream of Joint 1 bearing so Motor 2 XM430 seats vertically)
-    d1 = 0.11000 m (nominal 0.08125 m + 0.02875 m vertical Motor 2 clearance)
-    a2 = 0.21250 m (0.4250 / 2), shoulder_offset = +0.0690 m (+0.138 / 2)
-    a3 = 0.19610 m (0.3922 / 2), elbow_offset    = -0.0655 m (-0.131 / 2 -> net +0.0035 m)
+  base turret raised +43.75 mm downstream of Joint 1 bearing for Motor 1 base clearance, vertical Motor 2 & 3-pin connectors
+  directly over the pan axis, and upper arm uses a compact +22 mm asymmetric beam offset)
+    d1 = 0.12500 m (nominal 0.08125 m + 0.04375 m Motor 1 & vertical Motor 2 / 3-pin connector clearance)
+    a2 = 0.21250 m (0.4250 / 2), net elbow_joint z = +0.0035 m (+0.0690 - 0.0655; visual upper arm beam +0.0220 m)
+    a3 = 0.19610 m (0.3922 / 2)
     d4 = 0.06665 m (0.1333 / 2, wrist_2 offset   = +0.06315 m from forearm)
     d5 = 0.04985 m (0.0997 / 2)
     d6 = 0.04980 m (0.0996 / 2)
@@ -47,9 +48,9 @@
 
   <link name="base_link">
     <inertial>
-      <origin xyz="-0.00975882 -2.82311e-18 0.022033" rpy="0 0 0"/>
-      <mass value="0.276209"/>
-      <inertia ixx="0.000189526" ixy="-2.37279e-20" ixz="-5.47752e-05" iyy="0.000523242" iyz="-9.4442e-21" izz="0.00054618"/>
+      <origin xyz="-0.00939622 3.81234e-19 0.024573" rpy="0 0 0"/>
+      <mass value="0.262563"/>
+      <inertia ixx="0.000197567" ixy="4.91075e-20" ixz="-6.35967e-05" iyy="0.000492743" iyz="-1.65687e-20" izz="0.000491812"/>
     </inertial>
     <visual name="base_link_visual_0">
       <origin xyz="0 0 0" rpy="0 0 0"/>
@@ -65,27 +66,27 @@
       </geometry>
     </collision>
     <visual name="base_link_visual_1">
-      <origin xyz="0 0 0.025" rpy="0 0 3.14159"/>
+      <origin xyz="0 0 0.03" rpy="0 0 3.14159"/>
       <geometry>
         <mesh filename="meshes/dxl_xl430_w250.STL"/>
       </geometry>
       <material name="dxl_black"/>
     </visual>
     <collision name="base_link_collision_1">
-      <origin xyz="0 0 0.025" rpy="0 0 3.14159"/>
+      <origin xyz="0 0 0.03" rpy="0 0 3.14159"/>
       <geometry>
         <mesh filename="meshes/dxl_xl430_w250.STL"/>
       </geometry>
     </collision>
     <visual name="base_link_visual_2">
-      <origin xyz="0 0 0.0545" rpy="0 0 0"/>
+      <origin xyz="0 0 0.0595" rpy="0 0 0"/>
       <geometry>
         <mesh filename="meshes/bearing_6805_2rs.STL"/>
       </geometry>
       <material name="bearing_steel"/>
     </visual>
     <collision name="base_link_collision_2">
-      <origin xyz="0 0 0.0545" rpy="0 0 0"/>
+      <origin xyz="0 0 0.0595" rpy="0 0 0"/>
       <geometry>
         <mesh filename="meshes/bearing_6805_2rs.STL"/>
       </geometry>
@@ -95,16 +96,16 @@
   <joint name="shoulder_pan_joint" type="revolute">
     <parent link="base_link"/>
     <child link="shoulder_link"/>
-    <origin xyz="0 0 0.11" rpy="0 0 3.141592653589793"/>
+    <origin xyz="0 0 0.125" rpy="0 0 3.141592653589793"/>
     <axis xyz="0 0 1"/>
     <limit lower="-6.283185" upper="6.283185" effort="1.5" velocity="6.39"/>
   </joint>
 
   <link name="shoulder_link">
     <inertial>
-      <origin xyz="-3.36909e-19 -0.0430087 -0.0227941" rpy="0 0 0"/>
-      <mass value="0.183816"/>
-      <inertia ixx="0.000224032" ixy="1.33007e-21" ixz="-1.03037e-21" iyy="7.76282e-05" iyz="5.55801e-05" izz="0.000180159"/>
+      <origin xyz="-1.00681e-18 0.000183528 -0.0240944" rpy="0 0 0"/>
+      <mass value="0.114094"/>
+      <inertia ixx="7.5891e-05" ixy="-2.60455e-22" ixz="1.71866e-21" iyy="7.61352e-05" iyz="7.97619e-07" izz="1.89303e-05"/>
     </inertial>
     <visual name="shoulder_link_visual_0">
       <origin xyz="0 0 0" rpy="0 0 0"/>
@@ -120,27 +121,27 @@
       </geometry>
     </collision>
     <visual name="shoulder_link_visual_1">
-      <origin xyz="0 0 -0.071" rpy="0 0 0"/>
+      <origin xyz="0 0 -0.081" rpy="0 0 0"/>
       <geometry>
         <mesh filename="meshes/dxl_horn_430.STL"/>
       </geometry>
       <material name="dxl_hinge_silver"/>
     </visual>
     <collision name="shoulder_link_collision_1">
-      <origin xyz="0 0 -0.071" rpy="0 0 0"/>
+      <origin xyz="0 0 -0.081" rpy="0 0 0"/>
       <geometry>
         <mesh filename="meshes/dxl_horn_430.STL"/>
       </geometry>
     </collision>
     <visual name="shoulder_link_visual_2">
-      <origin xyz="0 -0.069 0" rpy="1.5708 -1.5708 0"/>
+      <origin xyz="0 0 0" rpy="1.5708 -1.5708 0"/>
       <geometry>
         <mesh filename="meshes/dxl_xm430_w350.STL"/>
       </geometry>
       <material name="dxl_xm_dark"/>
     </visual>
     <collision name="shoulder_link_collision_2">
-      <origin xyz="0 -0.069 0" rpy="1.5708 -1.5708 0"/>
+      <origin xyz="0 0 0" rpy="1.5708 -1.5708 0"/>
       <geometry>
         <mesh filename="meshes/dxl_xm430_w350.STL"/>
       </geometry>
@@ -150,16 +151,16 @@
   <joint name="shoulder_lift_joint" type="revolute">
     <parent link="shoulder_link"/>
     <child link="upper_arm_link"/>
-    <origin xyz="0 -0.069 0" rpy="1.570796326794897 0 0"/>
+    <origin xyz="0 0 0" rpy="1.570796326794897 0 0"/>
     <axis xyz="0 0 1"/>
     <limit lower="-6.283185" upper="6.283185" effort="4.1" velocity="4.82"/>
   </joint>
 
   <link name="upper_arm_link">
     <inertial>
-      <origin xyz="-0.143333 1.13086e-18 -0.033736" rpy="0 0 0"/>
-      <mass value="0.199633"/>
-      <inertia ixx="0.000239043" ixy="-2.58277e-20" ixz="-0.000345578" iyy="0.00127787" iyz="-2.9028e-21" izz="0.0010727"/>
+      <origin xyz="-0.128114 -1.38703e-18 0.00789248" rpy="0 0 0"/>
+      <mass value="0.144374"/>
+      <inertia ixx="4.2789e-05" ixy="1.33895e-20" ixz="4.46255e-07" iyy="0.000927381" iyz="3.14226e-22" izz="0.000906877"/>
     </inertial>
     <visual name="upper_arm_link_visual_0">
       <origin xyz="0 0 0" rpy="0 0 3.14159"/>
@@ -188,14 +189,14 @@
       </geometry>
     </collision>
     <visual name="upper_arm_link_visual_2">
-      <origin xyz="-0.2125 0 -0.0655" rpy="0 0 3.14159"/>
+      <origin xyz="-0.2125 0 0.0035" rpy="0 0 3.14159"/>
       <geometry>
         <mesh filename="meshes/dxl_xl430_w250.STL"/>
       </geometry>
       <material name="dxl_black"/>
     </visual>
     <collision name="upper_arm_link_collision_2">
-      <origin xyz="-0.2125 0 -0.0655" rpy="0 0 3.14159"/>
+      <origin xyz="-0.2125 0 0.0035" rpy="0 0 3.14159"/>
       <geometry>
         <mesh filename="meshes/dxl_xl430_w250.STL"/>
       </geometry>
@@ -205,16 +206,16 @@
   <joint name="elbow_joint" type="revolute">
     <parent link="upper_arm_link"/>
     <child link="forearm_link"/>
-    <origin xyz="-0.2125 0 -0.0655" rpy="0 0 0"/>
+    <origin xyz="-0.2125 0 0.0035" rpy="0 0 0"/>
     <axis xyz="0 0 1"/>
     <limit lower="-3.141593" upper="3.141593" effort="1.5" velocity="6.39"/>
   </joint>
 
   <link name="forearm_link">
     <inertial>
-      <origin xyz="-0.105772 -2.63273e-19 5.34057e-05" rpy="0 0 0"/>
-      <mass value="0.0888238"/>
-      <inertia ixx="1.44905e-05" ixy="6.3649e-21" ixz="4.28487e-07" iyy="0.000485001" iyz="-1.20382e-22" izz="0.00048025"/>
+      <origin xyz="-0.100393 -8.49162e-19 -8.73809e-05" rpy="0 0 0"/>
+      <mass value="0.0819918"/>
+      <inertia ixx="1.32861e-05" ixy="1.15533e-20" ixz="-4.93974e-07" iyy="0.000437085" iyz="-2.97872e-22" izz="0.000431968"/>
     </inertial>
     <visual name="forearm_link_visual_0">
       <origin xyz="0 0 0" rpy="0 0 3.14159"/>
@@ -267,9 +268,9 @@
 
   <link name="wrist_1_link">
     <inertial>
-      <origin xyz="1.5534e-19 -0.0374729 0.0319572" rpy="0 0 0"/>
-      <mass value="0.0617886"/>
-      <inertia ixx="5.39646e-05" ixy="2.58345e-23" ixz="4.35627e-22" iyy="3.95618e-05" iyz="1.89511e-05" izz="1.97724e-05"/>
+      <origin xyz="-4.38817e-19 -0.0371213 0.0324423" rpy="0 0 0"/>
+      <mass value="0.0616616"/>
+      <inertia ixx="4.99345e-05" ixy="-3.05608e-22" ixz="1.92091e-21" iyy="3.61086e-05" iyz="1.72698e-05" izz="2.07763e-05"/>
     </inertial>
     <visual name="wrist_1_link_visual_0">
       <origin xyz="0 0 0" rpy="0 0 -1.5708"/>
@@ -322,9 +323,9 @@
 
   <link name="wrist_2_link">
     <inertial>
-      <origin xyz="-3.23573e-20 0.0266944 -0.00743968" rpy="0 0 0"/>
-      <mass value="0.050354"/>
-      <inertia ixx="1.58306e-05" ixy="4.26966e-22" ixz="6.93371e-24" iyy="1.0896e-05" iyz="2.05273e-06" izz="1.04125e-05"/>
+      <origin xyz="-1.34366e-18 0.02681 -0.00591521" rpy="0 0 0"/>
+      <mass value="0.0380266"/>
+      <inertia ixx="1.16121e-05" ixy="-2.89263e-22" ixz="-1.41907e-22" iyy="6.63146e-06" iyz="1.48364e-06" izz="8.37102e-06"/>
     </inertial>
     <visual name="wrist_2_link_visual_0">
       <origin xyz="0 0 0" rpy="0 0 1.5708"/>
