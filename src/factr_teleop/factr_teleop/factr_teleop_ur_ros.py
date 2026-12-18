@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 # ---------------------------------------------------------------------------
 # Morpheus2 Fork of FACTR Teleop
 # Copyright (C) 2026 Brian Huo
@@ -15,7 +16,6 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 # ---------------------------------------------------------------------------
-#!/usr/bin/env python3
 """
 FACTR Teleop subclass for UR5e / VX300s using ROS 2 topics.
 

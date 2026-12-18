@@ -31,9 +31,7 @@ import factr_teleop
 
 
 def find_ttyusb(port_name):
-    """
-    This function is used to locate the underlying ttyUSB device.
-    """
+    """Locate the underlying ttyUSB/ttyACM device for a /dev/serial/by-id entry."""
     base_path = "/dev/serial/by-id/"
     full_path = os.path.join(base_path, port_name)
     if not os.path.exists(full_path):
@@ -41,12 +39,11 @@ def find_ttyusb(port_name):
     try:
         resolved_path = os.readlink(full_path)
         actual_device = os.path.basename(resolved_path)
-        if actual_device.startswith("ttyUSB"):
+        if actual_device.startswith("ttyUSB") or actual_device.startswith("ttyACM"):
             return actual_device
-        else:
-            raise Exception(
-                f"The port '{port_name}' does not correspond to a ttyUSB device. It links to {resolved_path}."
-            )
+        raise Exception(
+            f"The port '{port_name}' does not correspond to a serial tty device. It links to {resolved_path}."
+        )
     except Exception as e:
         raise Exception(f"Unable to resolve the symbolic link for '{port_name}'. {e}")
 
@@ -163,14 +160,15 @@ class FACTRTeleop(Node, ABC):
         # timer is not 1, one can set it to 1 as follows:
         # echo 1 | sudo tee /sys/bus/usb-serial/devices/ttyUSB{NUM}/latency_timer
         ttyUSBx = find_ttyusb(self.dynamixel_port)
-        command = f"cat /sys/bus/usb-serial/devices/{ttyUSBx}/latency_timer"        
-        result = subprocess.run(command, shell=True, capture_output=True, text=True, check=True)
-        ttyUSB_latency_timer = int(result.stdout)
-        if ttyUSB_latency_timer != 1:
-            raise Exception(
-                f"Please ensure the latency timer of {ttyUSBx} is 1. Run: \n \
-                echo 1 | sudo tee /sys/bus/usb-serial/devices/{ttyUSBx}/latency_timer"
-            )
+        latency_path = f"/sys/bus/usb-serial/devices/{ttyUSBx}/latency_timer"
+        if os.path.exists(latency_path):
+            with open(latency_path, "r", encoding="utf-8") as f:
+                ttyUSB_latency_timer = int(f.read().strip())
+            if ttyUSB_latency_timer != 1:
+                raise Exception(
+                    f"Please ensure the latency timer of {ttyUSBx} is 1. Run:\n"
+                    f"echo 1 | sudo tee {latency_path}"
+                )
 
         joint_ids = np.arange(self.num_motors) + 1
         try:
@@ -292,10 +290,14 @@ class FACTRTeleop(Node, ABC):
             return
         try:
             self.set_leader_joint_torque(np.zeros(self.num_arm_joints), 0.0)
-            self.driver.set_torque_mode(False)
+        except Exception as exc:
+            self.get_logger().warning(f"Failed to zero leader torque during shutdown: {exc}")
         finally:
-            if hasattr(self.driver, "close"):
-                self.driver.close()
+            try:
+                self.driver.set_torque_mode(False)
+            finally:
+                if hasattr(self.driver, "close"):
+                    self.driver.close()
 
     def get_leader_joint_states(self):
         """

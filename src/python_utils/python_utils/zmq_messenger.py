@@ -32,21 +32,23 @@ class ZMQSubscriber:
         self._sub_socket.connect(ip_address)
         self._sub_socket.setsockopt(zmq.SUBSCRIBE, b'')
 
+        self._value = None
+        self.verbose = verbose
+        self.last_message = None
+        self._lock = threading.Lock()
         self._stop_event = threading.Event()
         self._sub_socket.setsockopt(zmq.RCVTIMEO, 200)
         self._subscriber_thread = threading.Thread(target=self._update_value, daemon=True)
         self._subscriber_thread.start()
 
-        self._value = None
-        self.verbose = verbose
-        self.last_message = None
-
     @property
     def message(self):
-        if self._value is None and self.verbose:
+        with self._lock:
+            val = self._value.copy() if self._value is not None else None
+        if val is None and self.verbose:
             print("The subscriber has not received a message")
-        self.last_message = self._value
-        return self._value
+        self.last_message = val
+        return val
 
     def stop(self):
         self._stop_event.set()
@@ -58,7 +60,9 @@ class ZMQSubscriber:
         while not self._stop_event.is_set():
             try:
                 message = self._sub_socket.recv()
-                self._value = np.frombuffer(message).astype(np.float32)
+                arr = np.frombuffer(message).astype(np.float32)
+                with self._lock:
+                    self._value = arr
             except zmq.Again:
                 continue
             except zmq.ZMQError:
@@ -70,8 +74,8 @@ class ZMQPublisher:
     Creates a thread that publishes to a ZMQ subscriber
     """
     def __init__(self, ip_address="tcp://192.168.1.3:2096"):
-        context = zmq.Context()
-        self._pub_socket = context.socket(zmq.PUB)
+        self._context = zmq.Context()
+        self._pub_socket = self._context.socket(zmq.PUB)
         self._pub_socket.bind(ip_address)
 
         self.last_message = None
@@ -79,5 +83,13 @@ class ZMQPublisher:
     def send_message(self, message):
         self.last_message = message
         self._pub_socket.send(message.astype(np.float64).tobytes())
+
+    def close(self):
+        if getattr(self, "_pub_socket", None) is not None:
+            self._pub_socket.close(linger=0)
+            self._pub_socket = None
+        if getattr(self, "_context", None) is not None:
+            self._context.term()
+            self._context = None
 
     

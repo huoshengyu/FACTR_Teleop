@@ -80,3 +80,6 @@ communication:
     # Matches interbotix vx300s.urdf.xacro (finger_limit_upper=0.057 open, finger_limit_lower=0.021 closed)
     left_finger: [0.057, 0.021]
   collision_info_topic: "collision/torques"
+  require_follower_match: True
+  follower_match_tolerance: 0.5236  # pi/6 radians
+  startup_ramp_duration_s: 1.0

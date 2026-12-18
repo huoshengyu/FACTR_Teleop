@@ -105,7 +105,9 @@ class FACTRTeleopFrankaZMQ(FACTRTeleop):
     
     def get_leader_arm_external_joint_torque(self):
         external_torque = self.franka_torque_sub.message
-        # re-publishe Franka external joint torque to ROS
+        if external_torque is None:
+            return np.zeros(self.num_arm_joints)
+        # re-publish Franka external joint torque to ROS
         self.obs_franka_torque_pub.publish(create_array_msg(external_torque))
         return external_torque
 
@@ -121,7 +123,8 @@ class FACTRTeleopFrankaZMQ(FACTRTeleop):
         # publish the current Franka follower arm joint state to ROS for behavior cloning
         # data collection purposes.
         franka_state = self.franka_joint_state_sub.message
-        self.obs_franka_state_pub.publish(create_array_msg(franka_state))
+        if franka_state is not None:
+            self.obs_franka_state_pub.publish(create_array_msg(franka_state))
         
 
 def main(args=None):
